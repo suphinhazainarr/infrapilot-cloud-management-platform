@@ -1,0 +1,82 @@
+# Dependencies and package manager caches
+node_modules/
+.pnpm-store/
+.pnpm-debug.log*
+.npm/
+
+# Build outputs and tool caches
+dist/
+build/
+out/
+*.tsbuildinfo
+.cache/
+.vite/
+.eslintcache
+.stylelintcache
+
+# Test reports and coverage
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+
+# Logs and process files
+logs/
+*.log
+*.log.*
+*.pid
+*.pid.lock
+
+# Local environment files. Examples must contain placeholders only.
+.env
+.env.*
+.envrc
+!.env.example
+
+# Local credentials, private keys and secret stores
+.aws/
+.secrets/
+secrets/
+credentials
+credentials.json
+*.credentials.json
+secrets.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.ppk
+id_rsa
+id_ed25519
+
+# Terraform working files, state, plans and local inputs
+# Keep .terraform.lock.hcl under version control.
+.terraform/
+*.tfstate*
+*.tfplan
+tfplan
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+crash.log
+crash.*.log
+
+# Temporary files and local editor or OS metadata
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini

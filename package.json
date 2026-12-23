@@ -1,0 +1,16 @@
+{
+  "name": "infrapilot",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": "24.x"
+  },
+  "packageManager": "pnpm@10.34.4",
+  "scripts": {
+    "dev:backend": "pnpm --filter @infrapilot/backend dev",
+    "build:backend": "pnpm --filter @infrapilot/backend build",
+    "start:backend": "pnpm --filter @infrapilot/backend start",
+    "test:backend": "pnpm --filter @infrapilot/backend test",
+    "typecheck:backend": "pnpm --filter @infrapilot/backend typecheck"
+  }
+}
