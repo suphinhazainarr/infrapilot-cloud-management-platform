@@ -7,6 +7,12 @@
   },
   "packageManager": "pnpm@10.34.4",
   "scripts": {
+    "aws:check": "pnpm --filter @infrapilot/backend aws:check",
+    "aws:ec2:list": "pnpm --filter @infrapilot/backend aws:ec2:list",
+    "dev:frontend": "pnpm --filter @infrapilot/frontend dev",
+    "build:frontend": "pnpm --filter @infrapilot/frontend build",
+    "typecheck:frontend": "pnpm --filter @infrapilot/frontend typecheck",
+    "preview:frontend": "pnpm --filter @infrapilot/frontend preview",
     "dev:backend": "pnpm --filter @infrapilot/backend dev",
     "build:backend": "pnpm --filter @infrapilot/backend build",
     "start:backend": "pnpm --filter @infrapilot/backend start",

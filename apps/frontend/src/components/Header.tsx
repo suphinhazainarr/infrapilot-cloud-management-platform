@@ -1,0 +1,63 @@
+import { useState } from "react";
+import { ChevronRight, FlaskConical, Menu, PanelLeft } from "lucide-react";
+import { BackendStatus } from "@/components/BackendStatus";
+import { Sidebar } from "@/components/Sidebar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+
+function MobileNavigation() {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger asChild>
+        <Button variant="ghost" size="icon" className="-ml-2 lg:hidden" aria-label="Open navigation">
+          <Menu className="size-5" aria-hidden="true" />
+        </Button>
+      </SheetTrigger>
+      <SheetContent className="bg-sidebar text-white" aria-describedby={undefined}>
+        <SheetTitle className="sr-only">Dashboard navigation</SheetTitle>
+        <Sidebar onNavigate={() => setOpen(false)} />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+type HeaderProps = {
+  title: string;
+  group?: string;
+  collapsed: boolean;
+  onToggle: () => void;
+};
+
+export function Header({ title, group, collapsed, onToggle }: HeaderProps) {
+  return (
+    <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-x-2 border-b bg-card px-4 sm:h-18 sm:px-6 xl:px-8">
+      <div className="flex min-h-14 items-center gap-1.5 text-sm font-medium sm:gap-3">
+        <MobileNavigation key={title} />
+        <Button
+          variant="ghost"
+          size="icon"
+          className="-ml-2 hidden text-muted-foreground lg:inline-flex"
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!collapsed}
+          onClick={onToggle}
+        >
+          <PanelLeft className="size-5" aria-hidden="true" />
+        </Button>
+        {group && (
+          <span className="hidden items-center gap-3 font-normal text-muted-foreground md:flex">
+            {group} <ChevronRight size={15} aria-hidden="true" />
+          </span>
+        )}
+        {title}
+      </div>
+      <Badge variant="demo" className="sm:order-last sm:ml-3">
+        <FlaskConical size={14} aria-hidden="true" />
+        Demo mode
+      </Badge>
+      <BackendStatus />
+    </header>
+  );
+}

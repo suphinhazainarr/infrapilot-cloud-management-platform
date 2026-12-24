@@ -1,6 +1,14 @@
 import { createServer } from "node:http";
-import { env } from "./config/env.js";
+import { readEnv } from "./config/env.js";
 import { app } from "./app.js";
+
+let env: ReturnType<typeof readEnv>;
+try {
+  env = readEnv(process.env);
+} catch (error) {
+  console.error(error instanceof Error ? error.message : "Invalid server configuration.");
+  process.exit(1);
+}
 
 const server = createServer(app);
 

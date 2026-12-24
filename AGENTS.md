@@ -26,8 +26,18 @@ identity provider has not been finalized.
 
 ## Security and operational safety
 
-- Begin with mocked AWS resources. Never perform real AWS operations without
-  explicit user authorization. Do not create billable cloud resources.
+- Use the real AWS SDK for JavaScript v3 in backend integrations. Mock SDK
+  responses only in automated tests. The static dashboard examples are UI
+  fixtures and must never act as an infrastructure provider.
+- Never perform real AWS operations without explicit user authorization.
+  Do not create billable cloud resources. Keep AWS disabled by default.
+  Task 4.1 permits only an owner-run, local STS identity diagnostic after
+  profile and IAM review. Never run live checks as part of implementation or tests.
+- Restrict local connectivity to a named IAM Identity Center profile, the
+  expected account, non-root role credentials and service region us-west-2.
+  Keep production integration disabled. See [AWS setup](docs/aws/README.md).
+  Do not expose identity or resource data through HTTP before application
+  authentication and authorization are implemented. Keep liveness independent.
 - Never hardcode credentials or secrets. Never expose AWS credentials in
   frontend code, browser configuration or responses. Use IAM roles and
   temporary credentials on the backend.
