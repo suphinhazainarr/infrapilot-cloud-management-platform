@@ -1,33 +1,16 @@
 import { DescribeInstancesCommand } from "@aws-sdk/client-ec2";
 import type { EnabledAwsConfig } from "../aws.config.js";
+import { maxDiscoveryPages, requiredDiscoveryTags, withDiscoveryDeadline } from "../aws.discovery.js";
 import { AwsCheckError } from "../aws.errors.js";
 import { verifyAwsIdentity } from "../aws.identity.js";
-import { mapEligibleInstance, requiredEc2Tags } from "./ec2.mapper.js";
+import { mapEligibleInstance } from "./ec2.mapper.js";
 import type { Ec2DiscoveryClients, Ec2InstanceDto } from "./ec2.types.js";
-
-const maxPages = 100;
-const discoveryTimeoutMs = 30_000;
 
 export async function discoverEc2Instances(
   config: EnabledAwsConfig,
   clients: Ec2DiscoveryClients,
 ): Promise<Ec2InstanceDto[]> {
-  // Also bound waits for credential providers that may outlast the SDK's transport timeout.
-  const controller = new AbortController();
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const error = new AwsCheckError("timeout");
-      controller.abort(error);
-      reject(error);
-    }, discoveryTimeoutMs);
-  });
-
-  try {
-    return await Promise.race([readInventory(config, clients, controller.signal), deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withDiscoveryDeadline((signal) => readInventory(config, clients, signal));
 }
 
 async function readInventory(
@@ -40,10 +23,10 @@ async function readInventory(
   const instances: Ec2InstanceDto[] = [];
   const seenTokens = new Set<string>();
   let nextToken: string | undefined;
-  for (let page = 0; page < maxPages; page++) {
+  for (let page = 0; page < maxDiscoveryPages; page++) {
     abortSignal.throwIfAborted();
     const command = new DescribeInstancesCommand({
-      Filters: Object.entries(requiredEc2Tags).map(([key, value]) => ({
+      Filters: Object.entries(requiredDiscoveryTags).map(([key, value]) => ({
         Name: `tag:${key}`, Values: [value],
       })),
       MaxResults: 100,

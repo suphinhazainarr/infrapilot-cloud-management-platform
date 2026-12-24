@@ -1,10 +1,6 @@
 import type { Instance } from "@aws-sdk/client-ec2";
+import { getEligibleTags } from "../aws.discovery.js";
 import type { Ec2InstanceDto } from "./ec2.types.js";
-
-export const requiredEc2Tags = {
-  ManagedBy: "InfraPilot",
-  Environment: "Development",
-} as const;
 
 export function mapEligibleInstance(instance: Instance, region: string): Ec2InstanceDto | null {
   const { InstanceId, State, LaunchTime } = instance;
@@ -15,15 +11,8 @@ export function mapEligibleInstance(instance: Instance, region: string): Ec2Inst
     return null;
   }
 
-  const tags = new Map<string, string | null>();
-  for (const { Key, Value } of instance.Tags ?? []) {
-    if (!Key) continue;
-    if (tags.has(Key)) return null;
-    tags.set(Key, Value ?? null);
-  }
-  for (const [key, value] of Object.entries(requiredEc2Tags)) {
-    if (tags.get(key) !== value) return null;
-  }
+  const tags = getEligibleTags(instance.Tags);
+  if (!tags) return null;
 
   return {
     instanceId: InstanceId,

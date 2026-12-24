@@ -9,6 +9,7 @@
   "scripts": {
     "aws:check": "pnpm --filter @infrapilot/backend aws:check",
     "aws:ec2:list": "pnpm --filter @infrapilot/backend aws:ec2:list",
+    "aws:rds:list": "pnpm --filter @infrapilot/backend aws:rds:list",
     "dev:frontend": "pnpm --filter @infrapilot/frontend dev",
     "build:frontend": "pnpm --filter @infrapilot/frontend build",
     "typecheck:frontend": "pnpm --filter @infrapilot/frontend typecheck",

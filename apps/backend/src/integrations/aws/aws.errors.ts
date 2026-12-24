@@ -12,6 +12,7 @@ const messages = {
   network: "Network error. Check connectivity to AWS.",
   timeout: "AWS request timed out. Check connectivity and retry.",
   pagination: "EC2 discovery stopped at a repeated page token or the page limit. No results shown.",
+  rdsPagination: "RDS discovery stopped at a repeated marker or the page limit. No results shown.",
   unexpected: "Unexpected AWS error. Review the local AWS setup.",
 };
 

@@ -4,10 +4,10 @@ InfraPilot is a planned self-service web application for non-technical users
 to view and manage authorized Amazon EC2 and RDS resources without opening
 the AWS Management Console.
 
-**Status — Task 007, read-only EC2 discovery.** The owner can verify AWS
-identity and list eligible development instances from the local CLI. Both
-commands are disabled by default. The dashboard continues to show static
-examples and the Express health check.
+**Status — Task 008, read-only RDS discovery.** The owner can verify AWS
+identity and list eligible EC2 and standalone RDS DB instances from the
+local CLI. All three commands are disabled by default. The dashboard
+continues to show static examples and the Express health check.
 
 ## Planned MVP
 
@@ -79,7 +79,9 @@ The [backend AWS module](apps/backend/src/integrations/aws/) separates
 configuration, lazy client creation, identity validation and safe errors.
 `@aws-sdk/credential-provider-sso` supplies temporary credentials from the
 selected profile. `@aws-sdk/client-sts` verifies a non-root assumed role and
-the expected account. Only the EC2 listing command uses `@aws-sdk/client-ec2`.
+the expected account. The EC2 and RDS commands each initialize only their
+own service client after STS verification. They share the
+[tag checks and discovery deadline](apps/backend/src/integrations/aws/aws.discovery.ts).
 
 ### List development EC2 instances
 
@@ -118,11 +120,48 @@ also carries the name, region, private IP, ISO launch time and tags.
 Missing optional fields are `null`. Free-form tags, including the name,
 and private IPs stay out of the table. Treat instance IDs as sensitive.
 
-**Security boundary.** Tag filters limit this query. The IAM role may have
-wider visibility, and application authentication and per-resource
-authorization are still pending. No HTTP route exposes AWS data. Normal
-startup, tests and health checks make no AWS calls. Production access,
-RDS discovery and infrastructure changes remain disabled.
+### List development RDS DB instances
+
+For an **owner-run live check**, review the named profile and its
+`rds:DescribeDBInstances` permission. Follow the
+[PowerShell setup guide](docs/aws/README.md#owner-setup-on-windows) and run
+the following command from the repository root in the enabled shell.
+
+```powershell
+pnpm aws:rds:list
+```
+
+The [RDS service](apps/backend/src/integrations/aws/rds/rds.service.ts)
+verifies the expected account through STS, then uses the AWS SDK v3
+`DescribeDBInstancesCommand` in `us-west-2`. The
+[RDS API](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_DescribeDBInstances.html)
+has no tag filter for this operation. The backend can receive regional
+inventory outside the eligible set. The [mapper](apps/backend/src/integrations/aws/rds/rds.mapper.ts)
+requires both `ManagedBy=InfraPilot` and `Environment=Development` in each
+instance's optional [TagList](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_DBInstance.html).
+Missing or incorrect tags and duplicate keys exclude the instance. There
+is no fallback call to `ListTagsForResource`.
+
+Only standalone instances with a valid identifier and a supported standard
+RDS engine qualify. The mapper excludes cluster members, read replicas and
+sources with reported replicas. A standalone Multi-AZ instance can qualify.
+See the [RDS eligibility rules](docs/aws/README.md#rds-discovery) for details.
+
+The service requests up to 100 records per page and follows `Marker` even
+across empty pages. It stops on a repeated marker, a need for more than 100
+pages or a 30-second deadline including STS. Any failure withholds the table.
+
+The [CLI](apps/backend/src/scripts/list-rds.ts) prints only the DB identifier,
+engine, instance class, status and availability zone. A completed read exits
+with code 0, including when no instances qualify. Failure exits with code 1
+and disabled integration exits with code 2. The [backend DTO](apps/backend/src/integrations/aws/rds/rds.types.ts)
+keeps ARNs and tags internal. The command never opens a database connection.
+
+**Security boundary.** The IAM role may have wider visibility than either
+listing shows. Application authentication and per-resource authorization
+are still pending. No HTTP route exposes AWS data. Normal startup, tests
+and health checks make no AWS calls. Production access and infrastructure
+changes remain disabled.
 
 ## Dashboard
 

@@ -9,6 +9,7 @@
   "scripts": {
     "aws:check": "node --env-file-if-exists=.env --import tsx src/scripts/check-aws.ts",
     "aws:ec2:list": "node --env-file-if-exists=.env --import tsx src/scripts/list-ec2.ts",
+    "aws:rds:list": "node --env-file-if-exists=.env --import tsx src/scripts/list-rds.ts",
     "dev": "node --env-file-if-exists=.env --watch --import tsx src/server.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/server.js",

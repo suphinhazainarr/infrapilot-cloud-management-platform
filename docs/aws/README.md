@@ -1,11 +1,15 @@
 # Local AWS diagnostics
 
-The owner can run two read-only commands with the AWS SDK for JavaScript v3.
-`pnpm aws:check` verifies the caller with STS. `pnpm aws:ec2:list` verifies
-the caller and lists eligible EC2 instances. Both require local development
-mode and an explicit opt-in. Neither command changes resources or calls RDS.
-There is no AWS HTTP route. The dashboard still uses static examples and
-the public health endpoint checks Express alone.
+The owner can run three read-only commands with the AWS SDK for JavaScript v3.
+All require local development mode and an explicit opt-in. Each verifies
+the caller with STS. There is no AWS HTTP route. The dashboard still uses
+static examples and the public health endpoint checks Express alone.
+
+| Root command | Scope after STS verification | Required inventory permission |
+| --- | --- | --- |
+| `pnpm aws:check` | Identity check only | None |
+| `pnpm aws:ec2:list` | Eligible EC2 instances | `ec2:DescribeInstances` |
+| `pnpm aws:rds:list` | Eligible standalone RDS DB instances | `rds:DescribeDBInstances` |
 
 ## Credentials and access boundaries
 
@@ -58,10 +62,10 @@ separately before making any changes to AWS Organizations or IAM.
 5. From the repository root, run `pnpm install` if needed. In a dedicated
    PowerShell window set the following process variables. Type the account
    ID locally when prompted. This keeps its value out of shell history.
-   The example makes real SSO and STS requests when enabled. For an approved
-   EC2 inventory check, first confirm the role has `ec2:DescribeInstances`.
-   Replace `pnpm aws:check` inside the `try` block with `pnpm aws:ec2:list`.
-   The listing verifies identity itself before sending any EC2 request.
+   The example makes real SSO and STS requests when enabled. To read inventory,
+   first confirm the role has the permission in the table above. Replace
+   `pnpm aws:check` inside the `try` block with the chosen listing command.
+   Each listing verifies identity before sending any EC2 or RDS request.
 
 ```powershell
 $env:NODE_ENV = "development"
@@ -93,7 +97,7 @@ precedence. Keep integration disabled for routine development.
 
 When disabled, unrelated AWS region, account and profile settings are ignored.
 The backend validates configuration without connecting to AWS during startup.
-Both commands check AWS settings independently of the HTTP listener.
+All commands check AWS settings independently of the HTTP listener.
 
 [Client initialization](../../apps/backend/src/integrations/aws/aws.clients.ts)
 uses `fromSSO({ profile, ... })` from `@aws-sdk/credential-provider-sso` instead
@@ -151,6 +155,48 @@ failure. An SDK credential refresh may still take time to finish. See the
 [discovery overview](../../README.md#list-development-ec2-instances) for
 pagination limits and output fields. Keep inventory output private.
 
+### RDS discovery
+
+Run `pnpm aws:rds:list` in the enabled shell described above. The listing
+uses [DescribeDBInstances](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_DescribeDBInstances.html)
+in `us-west-2`. It never opens database connections, runs SQL or changes AWS
+resources. No demonstration DB is required. With no eligible instances,
+the command exits with code 0 and prints the following.
+
+```text
+No eligible RDS DB instances found in us-west-2.
+```
+
+An empty result can also mean that every record was excluded. The API has
+no tag filter and can return instances from other services. The backend
+applies these checks to each [DBInstance](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_DBInstance.html).
+
+- The optional `TagList` must contain both exact pairs `ManagedBy=InfraPilot`
+  and `Environment=Development`. Duplicate keys exclude the record. Missing
+  tags never trigger a `ListTagsForResource` call.
+- The [identifier and engine](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_CreateDBInstance.html)
+  must identify a supported standard RDS instance. The identifier must be
+  1–63 lowercase letters, digits or hyphens, start with a letter and have no
+  trailing or consecutive hyphens. A supplied [DB instance ARN](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_Tagging.ARN.Constructing.html)
+  must match the region, verified account and identifier.
+- The [engine list](../../apps/backend/src/integrations/aws/rds/rds.mapper.ts)
+  covers standard Db2, MariaDB, MySQL, Oracle, PostgreSQL and SQL Server
+  editions. Missing or unknown engines, Aurora, RDS Custom, DocumentDB and
+  Neptune are excluded.
+- Cluster members, read replicas and sources with reported replicas are
+  excluded. A standalone Multi-AZ DB instance with a standby can qualify.
+  These checks use only the relationships reported by this regional call.
+
+The service follows `Marker` through empty pages and requests up to 100
+records per page. A repeated marker, a need for more than 100 pages, a
+request error or the 30-second deadline including STS ends the command with
+code 1 and no partial inventory. Disabled integration exits with code 2.
+
+On success, check the DB identifier, engine, instance class, status and
+availability zone. Treat the table as private. The CLI omits endpoints,
+master usernames, secrets, tags, ARNs and account details. Both the ARN and
+tags may contain sensitive data and remain in the backend DTO.
+
 ## Discovery permissions
 
 [discovery-policy.json](discovery-policy.json) is a proposal only. Do not
@@ -161,7 +207,7 @@ to read inventory, prove least privilege or verify a particular permission set.
 
 Use the existing approved assignment. Review the role's effective permissions
 separately. The example policy covers both `ec2:DescribeInstances` and
-`rds:DescribeDBInstances`. EC2 discovery needs only the EC2 action. The
+`rds:DescribeDBInstances`. Each listing uses only its own inventory action. The
 [aws:RequestedRegion condition](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html#condition-keys-requestedregion)
 limits the requested endpoint region for these grants to `us-west-2`.
 
@@ -183,11 +229,11 @@ such as resource names and tags can be sensitive.
 | Credentials unavailable or expired | Check the named SSO assignment and run `aws sso login --profile infrapilot-dev` again. |
 | Account mismatch or unexpected identity | Stop. Verify the selected profile against the independently approved account and role. Never change the expected ID just to pass. |
 | Access denied | Have an administrator review the Identity Center assignment, session and effective permissions. Do not add broad permissions. |
-| No eligible instances | Verify the intended account, region, exact tag keys and values, and instance state. Recent changes may take time to appear. |
-| Repeated token or page limit | No inventory was printed. Review the expected inventory size before retrying. Keep pagination tokens private. |
+| No eligible instances | Verify the account, region and exact tag pairs. Check EC2 state or the RDS engine and replication relationships. An empty inventory is valid. |
+| Repeated token, marker or page limit | No inventory was printed. Review the expected inventory size before retrying. Keep pagination tokens private. |
 | Network error or timeout | Check DNS, HTTPS connectivity, firewall and proxy policy for the required AWS endpoints. Keep TLS validation enabled. |
 | Unexpected error | Check CLI and SDK versions and the local profile setup. Share only sanitized diagnostic lines. |
 
-Automated tests inject STS and EC2 responses and never need a login. No AWS
+Automated tests inject STS, EC2 and RDS responses and never need a login. No AWS
 credentials, identity details or diagnostic output belong in frontend code,
 Vite variables, HTTP responses or application storage.
