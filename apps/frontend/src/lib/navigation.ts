@@ -38,7 +38,7 @@ export const placeholders = [
     group: "Administration",
     icon: Users,
     description: "Review who can access resources and which actions they can perform.",
-    unavailable: "Authentication and permissions are not configured.",
+    unavailable: "User permissions cannot be viewed or changed in demo mode.",
   },
   {
     path: "/settings",

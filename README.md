@@ -4,10 +4,12 @@ InfraPilot is a planned self-service web application for non-technical users
 to view and manage authorized Amazon EC2 and RDS resources without opening
 the AWS Management Console.
 
-**Status — Task 008, read-only RDS discovery.** The owner can verify AWS
-identity and list eligible EC2 and standalone RDS DB instances from the
-local CLI. All three commands are disabled by default. The dashboard
-continues to show static examples and the Express health check.
+**Status — Task 010A, PostgreSQL foundation.** The backend has an initial
+user schema and a local database diagnostic. Express still verifies Cognito
+access tokens for `GET /api/v1/auth/me` without creating users or reading the
+database. Live sign-in and database verification are pending. The dashboard
+uses illustrative data and a public health check. The owner's read-only AWS
+CLI diagnostics remain separate and disabled by default.
 
 ## Planned MVP
 
@@ -36,9 +38,9 @@ while keeping EC2 and RDS logic in separate modules.
 | --- | --- |
 | Frontend | React, TypeScript, React Router, Vite, Tailwind CSS, shadcn/ui and Lucide React |
 | Backend | Node.js 24 LTS, Express.js, TypeScript |
-| Data storage | PostgreSQL |
+| Data storage | PostgreSQL 17, Prisma ORM and Prisma Migrate |
 | AWS integration | AWS SDK for JavaScript v3 |
-| Authentication | Amazon Cognito is proposed. The provider choice is still open. |
+| Authentication | Amazon Cognito User Pool, OpenID Connect and authorization code with PKCE |
 | Packaging and infrastructure | Docker, Terraform |
 | Continuous integration and monitoring | GitHub Actions, Amazon CloudWatch |
 
@@ -49,7 +51,34 @@ while keeping EC2 and RDS logic in separate modules.
 | `apps/frontend/` | Web client |
 | `apps/backend/` | Backend API and resource management modules |
 | `docs/` | Project documentation and design decisions |
-| `infrastructure/` | Future infrastructure definitions |
+| `infrastructure/` | Local PostgreSQL initialization and future infrastructure definitions |
+
+## Local application database
+
+Cognito handles sign-in and passwords. PostgreSQL will store application
+profiles and, later, permissions and business records. The local
+[`postgres` service](compose.yaml) is independent of the demonstration RDS
+instance. Its named volume retains data across stops. Docker publishes only
+to `127.0.0.1:5433` by default because port 5432 was occupied on the development
+machine. The container still uses 5432.
+
+Generate the Prisma Client after installation, even when running without
+PostgreSQL. Follow the [Windows database guide](docs/database/README.md)
+to configure three separate logins and two connection URLs. With those
+settings in place, the owner can run the following from the repository root.
+
+```powershell
+pnpm db:up
+pnpm db:status
+pnpm db:migrate:deploy
+pnpm db:migrate:status
+pnpm db:check
+```
+
+Use `pnpm db:down` to stop the service and keep its volume. Use
+`pnpm db:migrate` only while authoring a schema change. Startup never runs
+migrations. The local diagnostic runs `SELECT 1`. A successful result proves
+connectivity only. Check migration status separately.
 
 ## Local AWS connectivity
 
@@ -158,20 +187,67 @@ and disabled integration exits with code 2. The [backend DTO](apps/backend/src/i
 keeps ARNs and tags internal. The command never opens a database connection.
 
 **Security boundary.** The IAM role may have wider visibility than either
-listing shows. Application authentication and per-resource authorization
-are still pending. No HTTP route exposes AWS data. Normal startup, tests
-and health checks make no AWS calls. Production access and infrastructure
-changes remain disabled.
+listing shows. Application sign-in grants no infrastructure permissions.
+No HTTP route exposes EC2 or RDS inventory. Normal backend startup, tests
+and health checks make no AWS calls. Production infrastructure access
+and changes remain disabled.
+
+## Frontend authentication
+
+Run `pnpm dev:frontend` and open [Sign in](http://localhost:5173/login).
+Without a configured pool, **Configuration required** and a disabled
+**Sign in** button are expected. No AWS account or backend is needed to
+view that screen. There is no local sign-in shortcut.
+
+When the pool exists, copy [the example](apps/frontend/.env.example) to
+`apps/frontend/.env.local`, enter the public issuer, app client ID and
+managed login domain, then restart Vite. Register the exact callback
+`http://localhost:5173/auth/callback` and sign-out URL `http://localhost:5173/`.
+See the [authentication guide](docs/auth/README.md) for the five browser
+settings, Cognito checklist, session behavior and offline testing.
+
+`react-oidc-context` connects React to the OIDC session and processes the
+callback once. `oidc-client-ts` manages the authorization code flow, state,
+nonce validation and PKCE S256. The app requests `openid email`. Tokens
+stay in memory, while temporary transaction state uses `sessionStorage`.
+Refreshing the page or reaching token expiry requires signing in again.
+Signing out clears the local user and redirects through Cognito's logout
+endpoint. Keep credentials and secrets out of all `VITE_*` settings.
+
+## Backend authentication
+
+Set `COGNITO_USER_POOL_ID` to the `us-west-2` pool ID from the frontend
+issuer and `COGNITO_CLIENT_ID` to the same public app client ID as
+`VITE_COGNITO_CLIENT_ID`. Both are blank in the [backend example](apps/backend/.env.example).
+Restart Express after changes. No client secret or AWS profile is required.
+Leave `AWS_INTEGRATION_ENABLED=false` for application sign-in.
+
+Send one `Authorization: Bearer <access_token>` header to `GET /api/v1/auth/me`.
+The [middleware](apps/backend/src/auth/auth.middleware.ts) uses a shared
+[Cognito verifier](apps/backend/src/auth/jwt.verifier.ts) to check the
+signature, issuer, client, token type, times and subject. It retrieves public
+signing keys on demand. Only the verified subject is returned as `user.id`.
+The response carries `Cache-Control: no-store`.
+
+Missing or invalid credentials return 401 with a Bearer challenge. A Bearer
+request returns 503 if either setting is missing or invalid, or if required
+signing keys cannot be retrieved. Public `GET /api/v1/health` remains available.
+The dashboard currently calls only health. See the
+[API example and live checklist](docs/auth/README.md#calling-the-api)
+for token selection, error handling and the limits of revocation checks.
 
 ## Dashboard
 
-**All routes are development-only.** Anyone who can reach the frontend can
-open every page. Navigation and active links provide no access control.
-Before enabling infrastructure access, the backend must authenticate users
-and authorize every request for the specific action and resource.
+The [route guard](apps/frontend/src/auth/RequireAuth.tsx) protects the
+dashboard layout and all its pages. The header displays the signed-in
+email when available and provides **Sign out**. No role is inferred.
+Browser routing controls the UI only. The backend authenticates the caller
+of `/api/v1/auth/me`. Real inventory still requires per-resource authorization.
 
 | Route | Page | Available now |
 | --- | --- | --- |
+| `/login` | Sign in | Public entry to Cognito managed login |
+| `/auth/callback` | OIDC callback | Public sign-in response handling |
 | `/` | Overview | Demo totals, environment filter, paginated resource list and example activity |
 | `/ec2` | EC2 Instances | Placeholder for the instance inventory |
 | `/rds` | RDS Databases | Placeholder for the database inventory |
@@ -184,8 +260,8 @@ and authorize every request for the specific action and resource.
 The environment filter selects the resources used for all four counts, the
 table and related activity. Names, states, environments and relative times
 are examples. They never update AWS or indicate that an operation succeeded.
-There are no management APIs, real metrics, user accounts, persistent
-settings, database connections or stored audit logs.
+There are no management APIs, real metrics, provisioned application users,
+persistent settings or stored audit logs. Dashboard pages do not query PostgreSQL.
 
 ### Frontend architecture
 
@@ -221,6 +297,7 @@ From the repository root, install dependencies and start the development server.
 
 ```sh
 pnpm install
+pnpm db:generate
 pnpm dev:backend
 ```
 
@@ -234,7 +311,8 @@ Development accepts only loopback hosts. AWS settings are optional while disable
 | Command | Purpose |
 | --- | --- |
 | `pnpm typecheck:backend` | Check backend and test types without writing output |
-| `pnpm test:backend` | Run local API tests and offline AWS diagnostic and discovery tests |
+| `pnpm db:validate` | Validate the Prisma schema without a running database |
+| `pnpm test:backend` | Run local API, signed JWT, database and AWS tests offline |
 | `pnpm build:backend` | Compile TypeScript into `apps/backend/dist/` |
 | `pnpm start:backend` | Run the compiled server after building |
 
@@ -244,10 +322,10 @@ Use Ctrl+C to stop the server before switching modes on the same port.
 
 Keep `pnpm dev:backend` running on `127.0.0.1:4000`. After the workspace
 install above, run `pnpm dev:frontend` from the repository root in a second
-terminal. Open [InfraPilot](http://127.0.0.1:5173). Vite requires port 5173
+terminal. Open [InfraPilot](http://localhost:5173). Vite requires port 5173
 to be free and will exit if it is occupied.
 
-The header checks `GET /api/v1/health` on load and when you select the
+The signed-in dashboard checks `GET /api/v1/health` on load and when you select the
 refresh icon beside **Backend connected**. A successful check confirms only
 that the local InfraPilot API responded.
 Vite forwards `/api` requests to `http://127.0.0.1:4000`, keeping the browser
@@ -257,6 +335,7 @@ seconds, verify the backend host and port, then select **Retry**.
 | Command | Purpose |
 | --- | --- |
 | `pnpm typecheck:frontend` | Check the React code and Vite configuration |
+| `pnpm test:frontend` | Run offline authentication and routing tests in jsdom |
 | `pnpm build:frontend` | Type-check and build into `apps/frontend/dist/` |
 | `pnpm preview:frontend` | Serve the build locally at the URL printed by Vite |
 
@@ -277,5 +356,6 @@ default settings. A running server returns HTTP 200 with this JSON body.
 ```
 
 This endpoint checks only that the API responds. It performs no database or
-AWS connectivity checks. No cloud credentials are needed for local development.
+AWS connectivity checks. Readiness would also check required dependencies.
+No cloud credentials are needed for local development.
 Read [AGENTS.md](AGENTS.md) for the security rules and development workflow.

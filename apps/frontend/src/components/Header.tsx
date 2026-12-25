@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronRight, FlaskConical, Menu, PanelLeft } from "lucide-react";
 import { BackendStatus } from "@/components/BackendStatus";
 import { Sidebar } from "@/components/Sidebar";
+import { UserMenu } from "@/components/UserMenu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -33,8 +34,8 @@ type HeaderProps = {
 
 export function Header({ title, group, collapsed, onToggle }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-x-2 border-b bg-card px-4 sm:h-18 sm:px-6 xl:px-8">
-      <div className="flex min-h-14 items-center gap-1.5 text-sm font-medium sm:gap-3">
+    <header className="sticky top-0 z-20 flex flex-wrap items-center gap-x-2 border-b bg-card px-4 sm:h-18 sm:flex-nowrap sm:px-6 xl:px-8">
+      <div className="flex min-h-14 min-w-0 flex-1 items-center gap-1.5 text-sm font-medium sm:gap-3">
         <MobileNavigation key={title} />
         <Button
           variant="ghost"
@@ -51,12 +52,13 @@ export function Header({ title, group, collapsed, onToggle }: HeaderProps) {
             {group} <ChevronRight size={15} aria-hidden="true" />
           </span>
         )}
-        {title}
+        <span className="truncate">{title}</span>
       </div>
-      <Badge variant="demo" className="sm:order-last sm:ml-3">
-        <FlaskConical size={14} aria-hidden="true" />
+      <Badge variant="demo" className="max-[360px]:px-2 sm:order-1 sm:mx-1">
+        <FlaskConical size={14} className="max-[360px]:hidden" aria-hidden="true" />
         Demo mode
       </Badge>
+      <UserMenu />
       <BackendStatus />
     </header>
   );

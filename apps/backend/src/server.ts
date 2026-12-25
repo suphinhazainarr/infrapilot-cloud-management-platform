@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { readEnv } from "./config/env.js";
-import { app } from "./app.js";
+import { createApp } from "./app.js";
+import { createDatabase } from "./database/database.client.js";
 
 let env: ReturnType<typeof readEnv>;
 try {
@@ -10,7 +11,8 @@ try {
   process.exit(1);
 }
 
-const server = createServer(app);
+const database = createDatabase(env.database);
+const server = createServer(createApp(env.auth));
 
 server.on("error", (error: NodeJS.ErrnoException) => {
   console.error(`InfraPilot API server error on ${env.host}:${env.port}: ${error.code ?? error.message}`);
@@ -24,9 +26,15 @@ server.listen(env.port, env.host, () => {
 
 function shutdown(signal: string) {
   console.log(`Received ${signal}, shutting down InfraPilot API.`);
-  server.close((error) => {
+  server.close(async (error) => {
     if (error) {
       console.error("Failed to close the HTTP server.", error.message);
+      process.exitCode = 1;
+    }
+    try {
+      await database.disconnect();
+    } catch {
+      console.error("Failed to disconnect from PostgreSQL.");
       process.exitCode = 1;
     }
   });

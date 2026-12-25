@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
-import { app } from "../src/app.js";
+import { createApp } from "../src/app.js";
 
-const server = createServer(app);
+const server = createServer(createApp(null));
 let baseUrl: string;
 
 before(async () => {

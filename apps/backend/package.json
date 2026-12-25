@@ -10,6 +10,13 @@
     "aws:check": "node --env-file-if-exists=.env --import tsx src/scripts/check-aws.ts",
     "aws:ec2:list": "node --env-file-if-exists=.env --import tsx src/scripts/list-ec2.ts",
     "aws:rds:list": "node --env-file-if-exists=.env --import tsx src/scripts/list-rds.ts",
+    "db:generate": "prisma generate",
+    "db:validate": "prisma validate",
+    "db:migrate": "prisma migrate dev",
+    "db:migrate:deploy": "prisma migrate deploy",
+    "db:migrate:status": "prisma migrate status",
+    "db:check": "node --env-file-if-exists=.env --import tsx src/scripts/check-db.ts",
+    "db:test:integration": "node --import tsx --test tests/database.integration.ts",
     "dev": "node --env-file-if-exists=.env --watch --import tsx src/server.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/server.js",
@@ -21,12 +28,16 @@
     "@aws-sdk/client-rds": "3.1197.0",
     "@aws-sdk/client-sts": "3.1197.0",
     "@aws-sdk/credential-provider-sso": "3.974.2",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "aws-jwt-verify": "5.2.1",
     "express": "^5.3.0",
     "helmet": "^9.0.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^24.19.5",
+    "prisma": "7.10.1",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2"
   }

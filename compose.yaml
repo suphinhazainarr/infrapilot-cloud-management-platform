@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres:17
+    restart: "no"
+    environment:
+      POSTGRES_DB: infrapilot
+      POSTGRES_USER: infrapilot_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
+      MIGRATION_PASSWORD: ${MIGRATION_PASSWORD:?Set MIGRATION_PASSWORD in the root .env}
+      APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in the root .env}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    ports:
+      - host_ip: "127.0.0.1"
+        published: "${POSTGRES_PORT:-5433}"
+        target: 5432
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - type: bind
+        source: ./infrastructure/docker/postgres/01-init.sql
+        target: /docker-entrypoint-initdb.d/01-init.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      # TCP becomes available after the image's socket-only initialization phase.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "infrapilot_app", "-d", "infrapilot", "-t", "3"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  postgres_data:

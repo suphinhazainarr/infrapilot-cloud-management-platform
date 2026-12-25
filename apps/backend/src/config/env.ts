@@ -1,4 +1,6 @@
 import { isIP } from "node:net";
+import { readAuthConfig } from "../auth/auth.config.js";
+import { readDatabaseConfig } from "../database/database.config.js";
 import { readAwsConfig } from "../integrations/aws/aws.config.js";
 
 export function readEnv(source: NodeJS.ProcessEnv) {
@@ -25,5 +27,10 @@ export function readEnv(source: NodeJS.ProcessEnv) {
     throw new Error("HOST must be a loopback address during development.");
   }
 
-  return { port: Number(port), host, nodeEnv, aws: readAwsConfig(source) };
+  return {
+    port: Number(port), host, nodeEnv,
+    aws: readAwsConfig(source),
+    auth: readAuthConfig(source),
+    database: readDatabaseConfig(source),
+  };
 }

@@ -32,6 +32,21 @@ logs/
 .env.*
 .envrc
 !.env.example
+!.env.migrations.example
+
+# Prisma Client is generated from the tracked schema. Keep migration SQL.
+/apps/backend/src/generated/prisma/
+*.dump
+*.dump.gz
+*.backup
+*.sql
+*.sql.gz
+*.sql.zip
+*.sql.zst
+*.pgpass
+pgpass.conf
+!/apps/backend/prisma/migrations/**/migration.sql
+!/infrastructure/docker/postgres/*.sql
 
 # Local credentials, private keys and secret stores
 .aws/

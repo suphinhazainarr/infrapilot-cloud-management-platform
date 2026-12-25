@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 720" fill="none">
+  <defs>
+    <pattern id="grid" width="88" height="48" patternUnits="userSpaceOnUse">
+      <path d="m0 0 88 48M0 48 88 0" stroke="#608dec" stroke-opacity=".24" stroke-width=".8"/>
+      <circle cx="44" cy="24" r="1.3" fill="#7ea6ff" opacity=".45"/>
+    </pattern>
+    <radialGradient id="fade">
+      <stop offset=".42" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="soft"><ellipse cx="360" cy="363" rx="414" ry="320" fill="url(#fade)"/></mask>
+    <linearGradient id="face" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#72dbff"/><stop offset=".52" stop-color="#3174ff"/><stop offset="1" stop-color="#2935e2"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#538bff"/><stop offset=".49" stop-color="#214dfa"/><stop offset=".5" stop-color="#112dc4"/><stop offset="1" stop-color="#305eff"/>
+    </linearGradient>
+    <linearGradient id="beam" x2="0" y2="1">
+      <stop stop-color="#55d7ff" stop-opacity="0"/><stop offset="1" stop-color="#55d7ff" stop-opacity=".4"/>
+    </linearGradient>
+    <linearGradient id="cloud" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#97caff"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <g id="layer" stroke-linejoin="round">
+      <path d="M-143 0v21q0 6 9 11L-12 99q12 6 24 0l122-67q9-5 9-11V0Z" fill="url(#edge)" stroke="#499aff"/>
+      <path d="M-134-9-12-76q12-6 24 0L134-9q18 9 0 18L12 76q-12 6-24 0L-134 9q-18-9 0-18Z" fill="url(#face)" stroke="#9ee6ff" stroke-width="2"/>
+      <path d="m-111 33 28 15" stroke="#6dfeff" stroke-width="4" stroke-linecap="round"/>
+      <path d="m70 56 44-24" stroke="#9ccaff" stroke-dasharray="3 5" stroke-width="5"/>
+    </g>
+    <g id="tile">
+      <path d="M-66 0v9L0 46 66 9V0L0-36Z" fill="#163e9d" stroke="#568cff"/>
+      <path d="M-66 0 0-36 66 0 0 36Z" fill="#2353bc" stroke="#8abfff" stroke-width="1.5"/>
+    </g>
+    <g id="node">
+      <circle r="9" fill="#2bddff" filter="url(#glow)"/><circle r="4" fill="#a9faff"/>
+    </g>
+    <path id="network" d="M360 413 145 296l88-48m127 165 215-117-88-48M360 413l-126 69-91-50m217-19 126 69 91-50M234 482l126 69 126-69"/>
+    <path id="cloudShape" d="M-56 39a34 34 0 0 1-2-68 52 52 0 0 1 101-5 37 37 0 0 1 8 73Z"/>
+    <g id="server">
+      <path d="m-39-10 78 0V4L0 25-39 4Z" fill="url(#edge)" stroke="#71b2ff"/>
+      <path d="M-39-10 0-31 39-10 0 11Z" fill="url(#cloud)" stroke="#d2f4ff"/>
+      <circle cx="-30" cy="2" r="2" fill="#75ffff"/><path d="m9 13 22-12" stroke="#7acaff" stroke-width="2" stroke-dasharray="2 3"/>
+    </g>
+    <g id="disk">
+      <path d="M-32 0v17a32 16 0 0 0 64 0V0Z" fill="url(#edge)" stroke="#7bbfff"/>
+      <ellipse rx="32" ry="16" fill="url(#cloud)" stroke="#d3f5ff"/>
+      <circle cx="-20" cy="21" r="2" fill="#7affff"/>
+    </g>
+  </defs>
+  <path fill="url(#grid)" mask="url(#soft)" d="M0 0h720v720H0z"/>
+  <g stroke="#559bff" stroke-width="1.5" opacity=".75" stroke-dasharray="5 6">
+    <path d="m39 346 106-58m430 0 106 58M39 490l104-58m434 0 104 58M234 482l-88 48 115 63m225-111 88 48-115 63M233 248l127-69 127 69"/>
+  </g>
+  <use href="#network" stroke="#159dff" stroke-width="6" filter="url(#glow)"/>
+  <use href="#network" stroke="#6cdfff" stroke-width="2" stroke-linejoin="round"/>
+  <use href="#node" x="145" y="296"/><use href="#node" x="575" y="296"/>
+  <use href="#node" x="234" y="482"/><use href="#node" x="486" y="482"/><use href="#node" x="360" y="551"/>
+  <g transform="translate(360 320)">
+    <use href="#layer" y="76" opacity=".8"/><use href="#layer" y="38"/><use href="#layer"/>
+    <path d="M-110 0 0-59 110 0 0 60Z" stroke="#affaff" stroke-width="1.5"/>
+    <path d="M-110-145h220V0L0 60-110 0Z" fill="url(#beam)"/>
+    <ellipse cy="4" rx="64" ry="19" fill="#1436bd" filter="url(#glow)" opacity=".5"/>
+    <g transform="translate(0 -80)">
+      <use href="#cloudShape" y="10" fill="#4c8dff" stroke="#94efff" stroke-width="2"/>
+      <use href="#cloudShape" fill="url(#cloud)" stroke="#fff" stroke-width="2"/>
+      <path d="m-24-11 24-13 24 13L0 2Zm0 10L0 12 24-1v7L0 19-24 6Z" fill="#315eff"/>
+    </g>
+  </g>
+  <g transform="translate(143 432)">
+    <use href="#tile"/><use href="#server" y="-10"/><use href="#server" y="-32"/><use href="#server" y="-54"/>
+  </g>
+  <g transform="translate(577 432)">
+    <use href="#tile"/><use href="#disk" y="-27"/><use href="#disk" y="-48"/><use href="#disk" y="-69"/>
+  </g>
+  <g stroke="#83cbff" stroke-width="2" stroke-linecap="round">
+    <path d="M209 165h12m-6-6v12m272-26h10m-5-5v10M330 596h12m-6-6v12"/>
+  </g>
+</svg>

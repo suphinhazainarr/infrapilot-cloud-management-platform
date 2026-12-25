@@ -27,8 +27,8 @@ static examples and the public health endpoint checks Express alone.
 - **AWS IAM** determines what the backend's role may do. **InfraPilot** must
   separately authenticate each application user and authorize each read and
   operation on each specific resource before returning any real data.
-  Both application controls are pending. A visible dashboard route grants
-  no AWS permission.
+  [Frontend sign-in](../auth/README.md) grants no AWS permission. Backend
+  token verification and resource authorization are still pending.
 
 ## Owner setup on Windows
 
