@@ -1,17 +1,28 @@
 import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
 import type { AuthConfig } from "./auth/auth.config.js";
+import { requireAuth } from "./auth/auth.middleware.js";
+import { requireApplicationUser } from "./modules/users/user.middleware.js";
+import { type UserLookup, UserStoreUnavailable } from "./modules/users/user.repository.js";
 import { createAuthRouter } from "./routes/auth.routes.js";
 import { healthRouter } from "./routes/health.routes.js";
 
-export function createApp(auth: AuthConfig | null) {
+export function createApp(auth: AuthConfig | null, lookup: UserLookup = async () => {
+  throw new UserStoreUnavailable();
+}) {
   const app = express();
+  const authenticate = requireAuth(auth);
 
   app.disable("x-powered-by");
   app.use(helmet());
   app.use(express.json({ limit: "100kb" }));
   app.use("/api/v1/health", healthRouter);
-  app.use("/api/v1/auth", createAuthRouter(auth));
+  app.use("/api/v1/auth", createAuthRouter(authenticate));
+  app.get("/api/v1/users/me", authenticate, requireApplicationUser(lookup), (req, res) => {
+    if (!req.applicationUser) throw new Error("Missing application identity");
+    const { id, status } = req.applicationUser;
+    res.json({ user: { id, status } });
+  });
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Route not found" });

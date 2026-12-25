@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { readEnv } from "./config/env.js";
 import { createApp } from "./app.js";
 import { createDatabase } from "./database/database.client.js";
+import { createUserLookup } from "./modules/users/user.repository.js";
 
 let env: ReturnType<typeof readEnv>;
 try {
@@ -12,7 +13,7 @@ try {
 }
 
 const database = createDatabase(env.database);
-const server = createServer(createApp(env.auth));
+const server = createServer(createApp(env.auth, createUserLookup(database.getClient)));
 
 server.on("error", (error: NodeJS.ErrnoException) => {
   console.error(`InfraPilot API server error on ${env.host}:${env.port}: ${error.code ?? error.message}`);

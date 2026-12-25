@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
-import { createServer, get, type IncomingMessage } from "node:http";
+import { createServer, get, request as httpRequest, type IncomingMessage } from "node:http";
 import { json } from "node:stream/consumers";
 import { test, type TestContext } from "node:test";
 import { FetchError } from "aws-jwt-verify/error";
@@ -9,6 +9,8 @@ import { SimpleFetcher } from "aws-jwt-verify/https";
 import { createApp } from "../src/app.js";
 import { createAccessTokenVerifier } from "../src/auth/jwt.verifier.js";
 import { readEnv } from "../src/config/env.js";
+import { createDatabase } from "../src/database/database.client.js";
+import { createUserLookup, type UserLookup } from "../src/modules/users/user.repository.js";
 
 const env = {
   COGNITO_USER_POOL_ID: "us-west-2_TestPool",
@@ -50,10 +52,11 @@ async function serve(
   t: TestContext,
   source: NodeJS.ProcessEnv = env,
   retrieve: (uri: string) => Promise<ArrayBuffer> = async () => keySet(first.jwk),
+  lookup?: UserLookup,
 ) {
   // Replace only HTTPS retrieval. The real verifier parses, caches and checks the keys.
   const fetchKeys = t.mock.method(SimpleFetcher.prototype, "fetch", retrieve);
-  const server = createServer(createApp(readEnv(source).auth));
+  const server = createServer(createApp(readEnv(source).auth, lookup));
   t.after(() => server[Symbol.asyncDispose]());
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -81,7 +84,82 @@ async function serve(
     assert.deepEqual(await response.json(), { status: "ok", service: "infrapilot-api" });
   }
 
-  return { checkMe, checkHealth, fetchKeys };
+  async function checkProfile(status: number, expected: unknown, jwt: string | null = token()) {
+    const body = JSON.stringify({ id: "other", sub: "other", status: "ACTIVE", email: "other@example.invalid" });
+    const request = httpRequest(origin + "/api/v1/users/me?cognitoSub=other&id=other&status=ACTIVE", {
+      headers: {
+        ...(jwt === null ? {} : { Authorization: "Bearer " + jwt }),
+        "X-User-Id": "other", "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body),
+      },
+    });
+    request.end(body);
+    const [response] = await once(request, "response") as [IncomingMessage];
+    assert.equal(response.statusCode, status);
+    assert.equal(response.headers["cache-control"], "no-store");
+    assert.equal(response.headers["www-authenticate"], status === 401 ? "Bearer" : undefined);
+    assert.deepEqual(await json(response), expected);
+  }
+
+  return { checkMe, checkHealth, checkProfile, fetchKeys };
+}
+
+const profileId = "f4cab302-f6c6-43d4-9679-a8320efe4fed";
+
+test("profile requests require a verified access token before lookup", async (t) => {
+  const lookup = t.mock.fn(async () => null);
+  const { checkProfile } = await serve(t, env, undefined, lookup);
+  for (const jwt of [null, token({ token_use: "id" }), token({ exp: 1 }), "malformed"]) {
+    await checkProfile(401, { error: "Unauthorized" }, jwt);
+  }
+  assert.equal(lookup.mock.callCount(), 0);
+});
+
+for (const [scenario, profile] of [
+  ["missing", null],
+  ["disabled", { id: profileId, status: "DISABLED" }],
+  ["unknown status", { id: profileId, status: "PENDING" }],
+  ["invalid ID", { id: "not-a-uuid", status: "ACTIVE" }],
+] as const) {
+  test("denies " + scenario + " profile despite identity overrides and group claims", async (t) => {
+    const subjects: string[] = [];
+    const { checkProfile } = await serve(t, env, undefined, async (id) => {
+      subjects.push(id);
+      return profile;
+    });
+    await checkProfile(403, { error: "Forbidden" }, token({ "cognito:groups": ["admin"], status: "ACTIVE" }));
+    assert.deepEqual(subjects, [subject]);
+  });
+}
+
+test("returns only the trusted active identity and rechecks status on the next request", async (t) => {
+  const profile = { id: profileId, status: "ACTIVE", cognitoSub: subject, email: "private@example.invalid" };
+  const { checkProfile, checkMe, fetchKeys } = await serve(t, env, undefined, async (id) => {
+    assert.equal(id, subject);
+    return profile;
+  });
+  const jwt = token({ id: "other", email: "other@example.invalid" });
+  await checkProfile(200, { user: { id: profileId, status: "ACTIVE" } }, jwt);
+  profile.status = "DISABLED";
+  await checkProfile(403, { error: "Forbidden" }, jwt);
+  await checkMe("Bearer " + jwt, 200);
+  assert.equal(fetchKeys.mock.callCount(), 1);
+});
+
+for (const [scenario, lookup, status] of [
+  ["missing configuration", createUserLookup(createDatabase(null).getClient), 503],
+  ["database outage", createUserLookup(() => {
+    throw Object.assign(new Error("postgresql://private"), { code: "ECONNREFUSED" });
+  }), 503],
+  ["unexpected failure", createUserLookup(() => { throw new TypeError("private stack"); }), 500],
+] as const) {
+  test("sanitizes " + scenario + " without affecting authentication or health", async (t) => {
+    const find = t.mock.fn(lookup);
+    const { checkProfile, checkHealth, checkMe } = await serve(t, env, undefined, find);
+    await checkProfile(status, { error: status === 503 ? "Application access unavailable" : "Internal server error" });
+    await checkHealth();
+    await checkMe("Bearer " + token(), 200);
+    assert.equal(find.mock.callCount(), 1);
+  });
 }
 
 test("configuration accepts only the regional pool and bounded Cognito ID formats", () => {

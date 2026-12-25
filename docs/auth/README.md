@@ -90,8 +90,9 @@ The Vite proxy still forwards `/api` to `http://127.0.0.1:4000`.
    corresponding verifier, so an intercepted code alone is insufficient.
 3. Cognito returns a short-lived code to the callback. The library matches
    the transaction, exchanges the code and supplies the user profile. The app
-   removes callback parameters from browser history and opens the validated
-   destination. If sign-in fails, start again from the login page. Never
+   removes callback parameters from browser history and routes to the validated
+   destination. The dashboard waits for the application profile check.
+   If sign-in fails, start again from the login page. Never
    share callback URLs, codes, token contents or raw network traces.
 
 ## Session and security boundaries
@@ -113,7 +114,7 @@ The Vite proxy still forwards `/api` to `http://127.0.0.1:4000`.
 - **Authentication** answers who made the request. **Authorization** decides
   which resources and actions that person may access. The dashboard uses
   demo data. Verifying a subject grants no roles or infrastructure access.
-  Resource authorization and audit logging remain future work.
+  Resource authorization and durable audit storage remain future work.
 
 ## Configure Express
 
@@ -197,23 +198,63 @@ configuration. A well-formed Bearer header then requires an available verifier.
 An unknown key after a successful refresh, or another miss during its cooldown,
 receives 401. No response includes the underlying exception.
 
-The dashboard currently calls only public health. Inside the configured
-[OIDC provider](../../apps/frontend/src/auth/AuthProvider.tsx), `useAuth()`
-from `react-oidc-context` provides the in-memory `user`. The app's
-`useAuthSession()` intentionally omits tokens. A future call can use this
-example in the OIDC context without persisting or logging the token.
+The dashboard does not call this diagnostic. The
+[route guard](../../apps/frontend/src/auth/RequireAuth.tsx) takes the in-memory
+access token directly from the OIDC context. The
+[profile client](../../apps/frontend/src/auth/applicationAccess.ts) sends it
+only to the relative same-origin profile path through the Vite proxy, disables
+caching and rejects redirects. The app's `useAuthSession()` omits tokens.
+Public health uses its own client without an Authorization header.
 
-```ts
-if (user?.expired === false && user.access_token) {
-  const response = await fetch("/api/v1/auth/me", {
-    headers: { Authorization: `Bearer ${user.access_token}` },
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(8_000),
-  });
-  // On 200 read user.id from the JSON body. Handle 401 and 503 separately.
-}
+## Application profile access
+
+```http
+GET /api/v1/users/me
+Authorization: Bearer <access_token>
 ```
+
+Both identity routes share the verifier and return `Cache-Control: no-store`.
+The diagnostic `/api/v1/auth/me` ends at authentication. Its `user.id` is the
+verified Cognito subject even when no profile exists. The application route
+uses that exact subject to look up `users.cognito_sub` on each request.
+It ignores email, group membership and identity overrides in headers,
+query strings or bodies. Only a valid UUID with status `ACTIVE` becomes
+`req.applicationUser`. The original `req.user` remains the verified identity.
+
+| Status | JSON response | Meaning |
+| --- | --- | --- |
+| 200 | `{"user":{"id":"f4cab302-f6c6-43d4-9679-a8320efe4fed","status":"ACTIVE"}}` | Internal UUID and status only |
+| 401 | `{"error":"Unauthorized"}` | Missing or invalid token, with Bearer challenge |
+| 403 | `{"error":"Forbidden"}` | Missing, disabled or invalid profile |
+| 503 | `{"error":"Authentication unavailable"}` | Verification unavailable |
+| 503 | `{"error":"Application access unavailable"}` | Profile database unavailable or misconfigured |
+| 500 | `{"error":"Internal server error"}` | Unexpected lookup failure |
+
+The middleware logs the decision, time, action, resource and a SHA-256
+digest of the verified subject to server output. Treat this stable identifier
+as sensitive. Restrict log access. No tokens or database errors are logged.
+Future protected routes must check application access after authentication
+and then enforce their own role and resource permissions. Neither the
+diagnostic nor browser routing supplies those permissions.
+
+### Dashboard behavior
+
+The guard displays **Checking your access…** while waiting. Only a 200 with
+a UUID and `ACTIVE` status mounts the dashboard. A 401 clears the local user
+and requires interactive sign-in. A 403 shows **Access denied** and sign-out
+without indicating whether a profile exists. A 503, network failure or
+eight-second request timeout offers a manual retry. Other failures and
+malformed responses show **Unable to verify access**. No API error body
+is displayed and no sign-in or retry starts automatically.
+
+The guard keeps only the decision for the current check. It cancels pending
+work on unmount or session replacement and ignores stale responses. Logout
+and expiry discard the decision. Navigation within the mounted dashboard
+does not poll for status changes. Disabling a profile may leave demo content
+visible until the next check. Every future protected API must independently
+verify the active profile and required permissions on **every request**.
+
+Run `pnpm test:frontend` and `pnpm test:backend` for offline coverage.
 
 ## Future live verification
 
@@ -226,15 +267,15 @@ STS commands are needed.
 2. Start `pnpm dev:backend` and `pnpm dev:frontend` in separate terminals.
    From `http://localhost:5173`, check that `/api/v1/health` returns 200
    and opening `/api/v1/auth/me` directly returns 401 with a Bearer challenge.
-3. Sign in at `http://localhost:5173/login`. Confirm the callback goes to
-   `http://localhost:5173/auth/callback` and the dashboard opens.
-4. To check the API before a UI call exists, use a local debugger breakpoint
-   in `SessionProvider` where the signed-in `user` is in scope. Evaluate
-   just the `fetch(...)` expression above without `await`, then resume
-   execution. Check the response locally in the browser's Network panel.
-   Expect 200, `Cache-Control: no-store`
-   and only `user.id` matching `user.profile.sub`. Repeat with the ID token
-   in place of the access token and expect 401. Never copy tokens into
-   a shell, a URL, a screenshot, an issue or a saved network trace.
+3. With the migrated local database available, open
+   `http://localhost:5173/rds` signed out. Sign in with an existing disabled
+   test profile. Expect a clean `/rds` URL, a 403 on `/api/v1/users/me`,
+   **Access denied**, no dashboard and no automatic health request.
+   Sign out. Keep credentials and network traces private.
+4. Repeat with an independently approved active test profile. Expect a 200
+   on `/api/v1/users/me` before **RDS Databases** appears, followed by the
+   public health request. Check only paths and status codes in the Network
+   panel. Do not copy tokens or export traces. If no active profile is
+   available, defer this check until one is authorized.
 5. Sign out. Verify that Cognito returns to `http://localhost:5173/`, the
    login page appears and a fresh request without credentials gets 401.

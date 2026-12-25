@@ -4,10 +4,10 @@ InfraPilot is a planned self-service web application for non-technical users
 to view and manage authorized Amazon EC2 and RDS resources without opening
 the AWS Management Console.
 
-**Status — Task 010A, PostgreSQL foundation.** The backend has an initial
-user schema and a local database diagnostic. Express still verifies Cognito
-access tokens for `GET /api/v1/auth/me` without creating users or reading the
-database. Live sign-in and database verification are pending. The dashboard
+**Status — Task 010B-FE, dashboard access.** Express verifies Cognito
+access tokens for `GET /api/v1/auth/me` independently of PostgreSQL.
+`GET /api/v1/users/me` also requires an active, manually provisioned
+profile. Sign-in never creates or activates users. The dashboard
 uses illustrative data and a public health check. The owner's read-only AWS
 CLI diagnostics remain separate and disabled by default.
 
@@ -55,7 +55,7 @@ while keeping EC2 and RDS logic in separate modules.
 
 ## Local application database
 
-Cognito handles sign-in and passwords. PostgreSQL will store application
+Cognito handles sign-in and passwords. PostgreSQL stores application
 profiles and, later, permissions and business records. The local
 [`postgres` service](compose.yaml) is independent of the demonstration RDS
 instance. Its named volume retains data across stops. Docker publishes only
@@ -229,10 +229,18 @@ signature, issuer, client, token type, times and subject. It retrieves public
 signing keys on demand. Only the verified subject is returned as `user.id`.
 The response carries `Cache-Control: no-store`.
 
+Use the same header on `GET /api/v1/users/me` to obtain the internal UUID
+and `ACTIVE` status. Missing and disabled profiles both receive 403.
+Unavailable profile storage returns 503. Review the
+[profile contract](docs/auth/README.md#application-profile-access) and
+[migration and provisioning steps](docs/database/README.md#manual-profile-provisioning).
+Active status grants no roles or resource permissions.
+
 Missing or invalid credentials return 401 with a Bearer challenge. A Bearer
 request returns 503 if either setting is missing or invalid, or if required
 signing keys cannot be retrieved. Public `GET /api/v1/health` remains available.
-The dashboard currently calls only health. See the
+The dashboard guard checks the active profile before mounting any dashboard
+content. Public health requests carry no authorization header. See the
 [API example and live checklist](docs/auth/README.md#calling-the-api)
 for token selection, error handling and the limits of revocation checks.
 
@@ -260,8 +268,8 @@ of `/api/v1/auth/me`. Real inventory still requires per-resource authorization.
 The environment filter selects the resources used for all four counts, the
 table and related activity. Names, states, environments and relative times
 are examples. They never update AWS or indicate that an operation succeeded.
-There are no management APIs, real metrics, provisioned application users,
-persistent settings or stored audit logs. Dashboard pages do not query PostgreSQL.
+There are no infrastructure management APIs, real metrics, persistent settings
+or stored audit logs. Only the backend reads the application profile.
 
 ### Frontend architecture
 
@@ -325,7 +333,10 @@ install above, run `pnpm dev:frontend` from the repository root in a second
 terminal. Open [InfraPilot](http://localhost:5173). Vite requires port 5173
 to be free and will exit if it is occupied.
 
-The signed-in dashboard checks `GET /api/v1/health` on load and when you select the
+Sign-in requires an active profile to open the dashboard. A missing or disabled
+profile shows **Access denied** with a sign-out option. A temporary access
+check failure offers **Try again** without automatically repeating sign-in.
+The authorized dashboard checks `GET /api/v1/health` on load and when you select the
 refresh icon beside **Backend connected**. A successful check confirms only
 that the local InfraPilot API responded.
 Vite forwards `/api` requests to `http://127.0.0.1:4000`, keeping the browser

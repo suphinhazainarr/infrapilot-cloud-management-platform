@@ -6,6 +6,7 @@ export type Session = {
   destination: string;
   signIn(destination: unknown): Promise<void>;
   signOut(): Promise<void>;
+  expire(): void;
 };
 
 // A null session means the provider couldn't be configured. It never grants access.

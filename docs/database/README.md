@@ -5,10 +5,10 @@ identifies a person. It cannot tell InfraPilot whether the corresponding
 application profile is disabled or which server that person may manage.
 PostgreSQL provides a place for these application-specific decisions.
 
-Task 010A introduces only the user model, migration and a connectivity
-diagnostic. No HTTP route reads or writes the database. Signing in never
-creates a profile. `GET /api/v1/auth/me` still returns the verified Cognito
-subject. There are no default users, role grants or administrator accounts.
+Task 010B adds a read-only profile lookup for `GET /api/v1/users/me`.
+Signing in never creates a profile. `GET /api/v1/auth/me` returns the
+verified Cognito subject independently of PostgreSQL. No application
+administrators are seeded and no HTTP route writes profiles.
 
 **Keep the databases separate.** This application uses a local PostgreSQL 17
 container. The AWS instance `infrapilot-demo-rds` is a demonstration resource
@@ -108,8 +108,20 @@ There is no automatic restart policy. Start the service explicitly when needed.
 
 ### 3. Apply the reviewed migration and verify
 
-On a new installation, run the existing migration and check its history.
+Review the pending migrations before deploying. An existing 010A installation
+needs only the lookup grant. A new installation also needs the users table.
+Confirm the local target and stop if there are unrelated pending changes.
+The first status command may report pending migrations with exit code 1.
 Use the runtime diagnostic separately to test the restricted login.
+
+```powershell
+Set-Location -LiteralPath 'D:\infrapilot'
+pnpm db:status
+pnpm db:migrate:status
+Get-Content -LiteralPath 'apps/backend/prisma/migrations/20261225000000_grant_user_lookup/migration.sql'
+```
+
+After review, deploy manually.
 
 ```powershell
 pnpm db:migrate:deploy
@@ -162,11 +174,13 @@ use SCRAM-SHA-256.
 | --- | --- |
 | `infrapilot_admin` | Bootstrap superuser and database owner. Use only for initialization and maintenance. |
 | `infrapilot_migrator` | Owns the `public` schema and migration objects. Can create schemas in the shadow database. Cannot create databases or roles. |
-| `infrapilot_app` | Can connect to `infrapilot` and use its schema. Cannot create objects, manage roles, use the shadow database or access user records. |
+| `infrapilot_app` | Can connect to `infrapilot`, use its schema and read only `id`, `cognito_sub` and `status` on `users`. No writes, schema creation, role management or shadow access. |
 
 The script revokes broad default access from `PUBLIC`, which means every
-PostgreSQL login. The runtime currently needs only a constant query. Grant
-specific table privileges in a future migration when a feature needs them.
+PostgreSQL login. The lookup needs the subject for its equality filter and
+selects only ID and status. The column grant applies across rows. The backend
+must always restrict the query to the verified subject. Timestamps and future
+columns receive no grant.
 Keep the Prisma migration history private to the migration account and admin.
 See [PostgreSQL privileges](https://www.postgresql.org/docs/17/ddl-priv.html).
 
@@ -195,6 +209,76 @@ and displays them in the session time zone. The single configured Cognito
 pool makes `cognito_sub` unique here. Supporting multiple pools would require
 including the issuer in the identity key. No email, password, hash, JWT or
 AWS credential belongs in this model.
+
+## Manual profile provisioning
+
+After deployment, open psql from PowerShell as the local table owner.
+Enter the migration password only at the prompt. Use a private terminal.
+
+```powershell
+Set-Location -LiteralPath 'D:\infrapilot'
+docker compose exec postgres psql -X -h 127.0.0.1 -U infrapilot_migrator -d infrapilot -W -v ON_ERROR_STOP=1
+```
+
+Run the following inside psql. Confirm the database and owner. Expect only
+three SELECT rows, then false for all four privilege checks. Stop and review
+any unexpected permissions.
+
+```sql
+SELECT current_database(), current_user;
+SELECT column_name, privilege_type FROM information_schema.column_privileges
+WHERE table_schema = 'public' AND table_name = 'users' AND grantee = 'infrapilot_app'
+ORDER BY column_name;
+SELECT has_schema_privilege('infrapilot_app', 'public', 'CREATE') AS can_create,
+       has_table_privilege('infrapilot_app', 'public.users', 'DELETE,TRUNCATE') AS can_remove,
+       has_any_column_privilege('infrapilot_app', 'public.users', 'INSERT,UPDATE') AS can_write,
+       has_any_column_privilege('infrapilot_app', 'public._prisma_migrations', 'SELECT') AS can_read_history;
+```
+
+Verify the intended person's identity and the configured pool. An authorized
+operator can inspect the existing user's `sub` attribute in that pool or
+use the verified `user.id` from the local
+[authentication diagnostic](../auth/README.md#future-live-verification).
+Never accept an unverified subject from a client. Keep tokens, passwords,
+screenshots and network traces out of chat and shell history. Enter only
+the exact subject at the psql prompt without surrounding quotes.
+
+```sql
+\prompt 'Verified Cognito subject: ' sub
+SELECT id, cognito_sub, status, updated_at FROM public.users
+WHERE cognito_sub = :'sub';
+```
+
+If absent, create a **disabled** profile. A duplicate fails without
+changing the existing row. Inspect the returned mapping before proceeding.
+
+```sql
+INSERT INTO public.users (cognito_sub, status) VALUES (:'sub', 'DISABLED')
+RETURNING id, cognito_sub, status;
+```
+
+Only after independent approval, activate that profile.
+
+```sql
+UPDATE public.users SET status = 'ACTIVE', updated_at = CURRENT_TIMESTAMP
+WHERE cognito_sub = :'sub' AND status = 'DISABLED'
+RETURNING id, cognito_sub, status;
+```
+
+To revoke application access later, prompt for the verified subject again
+and run this separate operation. It leaves the Cognito account unchanged.
+
+```sql
+\prompt 'Verified subject to disable: ' sub
+UPDATE public.users SET status = 'DISABLED', updated_at = CURRENT_TIMESTAMP
+WHERE cognito_sub = :'sub' AND status = 'ACTIVE'
+RETURNING id, cognito_sub, status;
+```
+
+Each transition should return exactly one row. If none changed, check the
+subject and current state. For an authorized local inventory use
+`SELECT id, cognito_sub, status, updated_at FROM public.users ORDER BY id;`.
+Exit with `\q`. The next profile request checks the current state.
 
 ## Prisma workflow
 
@@ -289,11 +373,17 @@ non-superuser `infrapilot_test` login. Never use the normal Compose database,
 its shadow database or an AWS endpoint. The following example assumes a
 separate test server on loopback port 55432, psql on the host and a test
 administrator named `test_owner`. The test owner must have already created
-that database and login. Apply the SQL only to a new empty test database.
+that database and login. On this separate cluster a test administrator with
+CREATEROLE must first create a placeholder `infrapilot_app` role with NOLOGIN
+for the grant migration. Never create or change that role on the normal
+cluster for a test. Apply both migrations in order as the table owner.
+The separate test login reads all columns only for the mapping aggregate.
 
 ```powershell
 Set-Location -LiteralPath 'D:\infrapilot'
+psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -c 'CREATE ROLE infrapilot_app NOLOGIN;'
 psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -f apps/backend/prisma/migrations/20261224000000_create_users/migration.sql
+psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -f apps/backend/prisma/migrations/20261225000000_grant_user_lookup/migration.sql
 psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -c 'GRANT USAGE ON SCHEMA public TO infrapilot_test; GRANT SELECT ON public.users TO infrapilot_test;'
 ```
 
@@ -391,5 +481,5 @@ A production design needs its own review of private network access, TLS
 with certificate verification, managed secrets and rotation, separate
 migration and runtime identities, restricted deployment jobs, pool budgets
 across replicas, monitored backups and tested restoration. Keep development
-shadow operations out of production. Revisit application authorization before
-giving the runtime access to any user records.
+shadow operations out of production. Review each additional runtime grant
+and enforce role and resource checks before exposing infrastructure data.

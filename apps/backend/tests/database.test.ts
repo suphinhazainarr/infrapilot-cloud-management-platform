@@ -10,6 +10,32 @@ import {
   localDatabaseUrl, readDatabaseConfig, readMigrationConfig,
 } from "../src/database/database.config.js";
 import { runDatabaseCheck } from "../src/scripts/check-db.js";
+import { createUserLookup, UserStoreUnavailable } from "../src/modules/users/user.repository.js";
+import { PrismaClient } from "../src/generated/prisma/client.js";
+
+test("the Prisma adapter maps a missing column grant to an unavailable lookup without connecting", async (t) => {
+  const adapter = new PrismaPg({});
+  const driver = await adapter.connect();
+  t.mock.method(adapter, "connect", async () => driver);
+  const query = t.mock.method(driver.underlyingDriver(), "query", async () => {
+    throw Object.assign(new Error("private permission detail"), { code: "42501", severity: "ERROR", length: 70 });
+  });
+  const client = new PrismaClient({ adapter });
+  t.after(() => client.$disconnect());
+  await assert.rejects(createUserLookup(() => client)("sample"), UserStoreUnavailable);
+  assert.equal(query.mock.callCount(), 1);
+});
+
+test("a missing subject performs one projected read and never creates a profile", async (t) => {
+  const findUnique = t.mock.fn(async (_query: unknown) => null);
+  const lookup = createUserLookup(() => ({ user: { findUnique } }));
+  assert.equal(findUnique.mock.callCount(), 0);
+  assert.equal(await lookup("Case-Sensitive"), null);
+  assert.deepEqual(findUnique.mock.calls.map((call) => call.arguments), [[{
+    where: { cognitoSub: "Case-Sensitive" },
+    select: { id: true, status: true },
+  }]]);
+});
 
 // URL fixtures only. Unit tests never open a database connection.
 const runtime = "postgresql://infrapilot_app:test%40only@127.0.0.1:5433/infrapilot";

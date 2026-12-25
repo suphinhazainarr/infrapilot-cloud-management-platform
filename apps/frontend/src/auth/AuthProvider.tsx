@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AuthProvider as OidcProvider, useAuth } from "react-oidc-context";
 import {
   callbackPath, dashboardPath, logoutUrl, oidcSettings, readAuthConfig, type AuthConfig,
@@ -42,12 +42,13 @@ function SessionProvider({ config, children }: { config: AuthConfig; children: R
   const { isLoading, isAuthenticated, user, error, events, removeUser, signinRedirect } = useAuth();
   const [notice, setNotice] = useState<"expired" | "error" | "logout-error" | "loading">();
 
+  const expire = useCallback(() => {
+    setNotice("expired");
+    void removeUser().catch(() => setNotice("error"));
+  }, [removeUser]);
+
   useEffect(() => {
     if (!user) return;
-    function expire() {
-      setNotice("expired");
-      void removeUser().catch(() => setNotice("error"));
-    }
     // Timers can be suspended while a tab is in the background.
     function checkExpiry() {
       if (user?.expired !== false) expire();
@@ -61,7 +62,7 @@ function SessionProvider({ config, children }: { config: AuthConfig; children: R
       window.removeEventListener("pageshow", checkExpiry);
       document.removeEventListener("visibilitychange", checkExpiry);
     };
-  }, [user, events, removeUser]);
+  }, [user, events, expire]);
 
   async function signIn(destination: unknown) {
     setNotice(undefined);
@@ -95,7 +96,7 @@ function SessionProvider({ config, children }: { config: AuthConfig; children: R
   );
   const email = typeof user?.profile?.email === "string" ? user.profile.email : undefined;
   return (
-    <SessionContext.Provider value={{ status, email, destination, signIn, signOut }}>
+    <SessionContext.Provider value={{ status, email, destination, signIn, signOut, expire }}>
       {children}
     </SessionContext.Provider>
   );

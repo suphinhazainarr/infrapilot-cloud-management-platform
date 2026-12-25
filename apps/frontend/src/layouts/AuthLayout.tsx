@@ -25,12 +25,12 @@ export function AuthLayout({ children }: { children: ReactNode }) {
   );
 }
 
-export function SessionLoading() {
+export function SessionLoading({ message = "Checking your session…" }: { message?: string }) {
   return (
     <AuthLayout>
       <p role="status" className="flex items-center gap-3 font-medium">
         <LoaderCircle aria-hidden="true" className="text-primary motion-safe:animate-spin" />
-        Checking your session…
+        {message}
       </p>
     </AuthLayout>
   );
