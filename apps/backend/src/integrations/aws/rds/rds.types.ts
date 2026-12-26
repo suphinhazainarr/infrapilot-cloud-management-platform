@@ -12,6 +12,8 @@ export interface RdsDiscoveryClients {
 }
 
 export interface RdsInstanceDto {
+  awsAccountId: string;
+  dbiResourceId: string;
   dbInstanceIdentifier: string;
   dbInstanceArn: string | null;
   engine: string;

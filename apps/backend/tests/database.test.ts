@@ -27,14 +27,15 @@ test("the Prisma adapter maps a missing column grant to an unavailable lookup wi
 });
 
 test("a missing subject performs one projected read and never creates a profile", async (t) => {
-  const findUnique = t.mock.fn(async (_query: unknown) => null);
-  const lookup = createUserLookup(() => ({ user: { findUnique } }));
-  assert.equal(findUnique.mock.callCount(), 0);
+  const query = t.mock.fn(async (_sql: TemplateStringsArray, _value: string) => []);
+  const lookup = createUserLookup(() => ({ $queryRaw: query as unknown as PrismaClient["$queryRaw"] }));
+  assert.equal(query.mock.callCount(), 0);
   assert.equal(await lookup("Case-Sensitive"), null);
-  assert.deepEqual(findUnique.mock.calls.map((call) => call.arguments), [[{
-    where: { cognitoSub: "Case-Sensitive" },
-    select: { id: true, status: true },
-  }]]);
+  assert.equal(query.mock.callCount(), 1);
+  const [sql, value] = query.mock.calls[0].arguments;
+  assert.equal(value, "Case-Sensitive");
+  assert.match(sql.join("?"), /SELECT u.id, u.status::text AS status, r.name, p.code/);
+  assert.match(sql.join("?"), /WHERE u.cognito_sub = \?/);
 });
 
 // URL fixtures only. Unit tests never open a database connection.

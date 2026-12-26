@@ -8,9 +8,10 @@ export interface IdentityClient {
   ): Promise<Pick<GetCallerIdentityCommandOutput, "Account" | "Arn">>;
 }
 
-export async function verifyAwsIdentity(client: IdentityClient, expectedAccountId: string): Promise<void> {
+export async function verifyAwsIdentity(client: IdentityClient, expectedAccountId: string, signal?: AbortSignal): Promise<void> {
+  const timeout = AbortSignal.timeout(20_000);
   const { Account, Arn } = await client.send(new GetCallerIdentityCommand({}), {
-    abortSignal: AbortSignal.timeout(20_000),
+    abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
 
   if (!Account || !Arn) throw new AwsCheckError("identity");

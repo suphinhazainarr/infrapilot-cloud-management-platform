@@ -27,9 +27,26 @@ export function readEnv(source: NodeJS.ProcessEnv) {
     throw new Error("HOST must be a loopback address during development.");
   }
 
+  const aws = readAwsConfig(source);
+  function enabled(name: string) {
+    const value = source[name] ?? "false";
+    if (value !== "false" && (value !== "true" || !aws.enabled || aws.profile !== "infrapilot-dev")) {
+      throw new Error("Invalid " + name + " or incompatible AWS configuration.");
+    }
+    return value === "true";
+  }
+
+  const minutes = source.AWS_RDS_OBSERVATION_MINUTES ?? "90";
+  if (!/^[1-9][0-9]{0,2}$/.test(minutes) || Number(minutes) < 15 || Number(minutes) > 360) {
+    throw new Error("AWS_RDS_OBSERVATION_MINUTES must be an integer from 15 to 360.");
+  }
+
   return {
+    reconciliationEnabled: enabled("AWS_EC2_RECONCILIATION_ENABLED"),
+    rdsReconciliationEnabled: enabled("AWS_RDS_RECONCILIATION_ENABLED"),
+    rdsObservationMs: Number(minutes) * 60_000,
     port: Number(port), host, nodeEnv,
-    aws: readAwsConfig(source),
+    aws, lifecycleEnabled: enabled("AWS_LIFECYCLE_ENABLED"),
     auth: readAuthConfig(source),
     database: readDatabaseConfig(source),
   };

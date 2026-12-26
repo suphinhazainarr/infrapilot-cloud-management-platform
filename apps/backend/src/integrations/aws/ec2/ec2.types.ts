@@ -12,6 +12,7 @@ export interface Ec2DiscoveryClients {
 }
 
 export interface Ec2InstanceDto {
+  awsAccountId: string;
   instanceId: string;
   name: string | null;
   instanceType: string | null;

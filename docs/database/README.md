@@ -10,6 +10,19 @@ Signing in never creates a profile. `GET /api/v1/auth/me` returns the
 verified Cognito subject independently of PostgreSQL. No application
 administrators are seeded and no HTTP route writes profiles.
 
+Task 011A adds the [RBAC schema and catalog](../rbac/README.md). The migration
+creates no user assignments and grants no runtime access to RBAC data.
+Task 011B adds eight column-level SELECT grants for the profile lookup.
+Task 012A adds [resource assignments](../resources/README.md) and seven more lookup columns.
+Missing grants can cause a 503 even for active users.
+
+Task 013A adds [audit operations](../audit/README.md) and a unique index on
+the managed resource identity for its composite foreign key. That migration grants no runtime access.
+Task 013B adds a separate [column grants migration](../../apps/backend/prisma/migrations/20261226020000_grant_audit_operations/migration.sql)
+for the internal audit repository. It permits 7 read, 10 insert and 10
+update columns. All profile, RBAC and resource lookups stay read-only. See the [owner checks](../audit/README.md#owner-deployment)
+before deployment and inspect the SQL-only constraints after deployment.
+
 **Keep the databases separate.** This application uses a local PostgreSQL 17
 container. The AWS instance `infrapilot-demo-rds` is a demonstration resource
 for infrastructure discovery. Never use it for application data, migrations,
@@ -108,8 +121,11 @@ There is no automatic restart policy. Start the service explicitly when needed.
 
 ### 3. Apply the reviewed migration and verify
 
-Review the pending migrations before deploying. An existing 010A installation
-needs only the lookup grant. A new installation also needs the users table.
+Review the pending migrations before deploying. An installation current
+through 010B needs `20261225010000_create_rbac` followed by
+`20261225020000_grant_rbac_lookup`. Also review `20261225030000_create_resource_assignments`, followed by `20261226010000_create_audit_operations` and
+`20261226020000_grant_audit_operations`. A fresh installation
+also needs the users table and lookup grant.
 Confirm the local target and stop if there are unrelated pending changes.
 The first status command may report pending migrations with exit code 1.
 Use the runtime diagnostic separately to test the restricted login.
@@ -118,7 +134,7 @@ Use the runtime diagnostic separately to test the restricted login.
 Set-Location -LiteralPath 'D:\infrapilot'
 pnpm db:status
 pnpm db:migrate:status
-Get-Content -LiteralPath 'apps/backend/prisma/migrations/20261225000000_grant_user_lookup/migration.sql'
+Get-Content -Path 'apps/backend/prisma/migrations/*/migration.sql'
 ```
 
 After review, deploy manually.
@@ -151,6 +167,8 @@ Database query: successful
 checks only that. **Readiness** asks whether the service can handle work that
 depends on other systems. There is no public database readiness endpoint.
 `db:check` can succeed before migrations because it requires no table access.
+Use the [RBAC verification queries](../rbac/README.md#verify-the-migration)
+to inspect the matrix, assignments and effective privileges separately.
 
 ### 4. Stop without losing data
 
@@ -174,13 +192,12 @@ use SCRAM-SHA-256.
 | --- | --- |
 | `infrapilot_admin` | Bootstrap superuser and database owner. Use only for initialization and maintenance. |
 | `infrapilot_migrator` | Owns the `public` schema and migration objects. Can create schemas in the shadow database. Cannot create databases or roles. |
-| `infrapilot_app` | Can connect to `infrapilot`, use its schema and read only `id`, `cognito_sub` and `status` on `users`. No writes, schema creation, role management or shadow access. |
+| `infrapilot_app` | Can connect to `infrapilot`, use its schema and read only `id`, `cognito_sub` and `status` on `users` plus the [RBAC](../rbac/README.md) and [resource lookup columns](../resources/README.md). Only scoped audit columns allow inserts and updates after 013B. No schema creation, role management or shadow access. |
 
 The script revokes broad default access from `PUBLIC`, which means every
 PostgreSQL login. The lookup needs the subject for its equality filter and
-selects only ID and status. The column grant applies across rows. The backend
-must always restrict the query to the verified subject. Timestamps and future
-columns receive no grant.
+returns ID, status, role names and permission codes. The column grant applies across rows. The backend
+must always restrict the query to the verified subject. User timestamps and future columns receive no grant.
 Keep the Prisma migration history private to the migration account and admin.
 See [PostgreSQL privileges](https://www.postgresql.org/docs/17/ddl-priv.html).
 
@@ -376,7 +393,7 @@ administrator named `test_owner`. The test owner must have already created
 that database and login. On this separate cluster a test administrator with
 CREATEROLE must first create a placeholder `infrapilot_app` role with NOLOGIN
 for the grant migration. Never create or change that role on the normal
-cluster for a test. Apply both migrations in order as the table owner.
+cluster for a test. Apply all seven migrations in order as the table owner.
 The separate test login reads all columns only for the mapping aggregate.
 
 ```powershell
@@ -384,6 +401,11 @@ Set-Location -LiteralPath 'D:\infrapilot'
 psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -c 'CREATE ROLE infrapilot_app NOLOGIN;'
 psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -f apps/backend/prisma/migrations/20261224000000_create_users/migration.sql
 psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -f apps/backend/prisma/migrations/20261225000000_grant_user_lookup/migration.sql
+psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -f apps/backend/prisma/migrations/20261225010000_create_rbac/migration.sql
+psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -f apps/backend/prisma/migrations/20261225020000_grant_rbac_lookup/migration.sql
+psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -f apps/backend/prisma/migrations/20261225030000_create_resource_assignments/migration.sql
+psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -f apps/backend/prisma/migrations/20261226010000_create_audit_operations/migration.sql
+psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -f apps/backend/prisma/migrations/20261226020000_grant_audit_operations/migration.sql
 psql -h 127.0.0.1 -p 55432 -U test_owner -d infrapilot_test -W -v ON_ERROR_STOP=1 -c 'GRANT USAGE ON SCHEMA public TO infrapilot_test; GRANT SELECT ON public.users TO infrapilot_test;'
 ```
 
@@ -409,12 +431,11 @@ role, and exercises the mapped columns through a Prisma aggregate. It never
 creates, resets, seeds or deletes a database. This check covers real driver
 and schema compatibility. It does not test the normal application's credentials.
 
-## Future data model
+## Current and proposed data model
 
-Only `users` is part of the initial application schema. The other eight
-tables and all the relationships below are proposals. A role would group
-permissions for actions such as viewing an instance. A resource assignment
-would limit which instances a user could access.
+Users, RBAC, managed resources and individual assignments are defined in Prisma.
+The schema also defines `audit_operations` for mutable operation summaries.
+Separate append-only audit events remain a proposal.
 
 ```mermaid
 erDiagram
@@ -422,28 +443,28 @@ erDiagram
     roles ||--o{ user_roles : groups
     roles ||--o{ role_permissions : includes
     permissions ||--o{ role_permissions : grants
-    users ||--o{ resource_assignments : receives
-    resources ||--o{ resource_assignments : scopes
-    users ||--o{ operations : requests
-    resources ||--o{ operations : undergoes
+    users ||--o{ user_resource_assignments : receives
+    managed_resources ||--o{ user_resource_assignments : scopes
+    users ||--o{ audit_operations : requests
+    managed_resources ||--o{ audit_operations : undergoes
     users |o--o{ audit_logs : triggers
-    resources |o--o{ audit_logs : concerns
-    operations |o--o{ audit_logs : generates
+    managed_resources |o--o{ audit_logs : concerns
+    audit_operations |o--o{ audit_logs : generates
 ```
 
 Read `||` as exactly one, `|o` as zero or one on the left, and `o{` as zero
 or more on the right. One user can request many operations. Each operation
 has one requesting user and one target resource.
 
-| Table | Proposed keys and purpose |
+| Table | Keys and purpose |
 | --- | --- |
 | `users` | UUID primary key `id`. Unique `cognito_sub` links a profile to the configured Cognito pool. |
-| `roles`, `permissions` | Each has a UUID primary key `id` and a unique `code` for stable lookup. |
+| `roles`, `permissions` | Each has a UUID primary key `id`. Role `name` and permission `code` are unique. |
 | `user_roles` | Primary key `(user_id, role_id)` links users and roles. |
 | `role_permissions` | Primary key `(role_id, permission_id)` links roles and permissions. |
-| `resources` | UUID primary key `id`. Require a unique combination of `(aws_account_id, region, service, resource_type, resource_identifier)`. |
-| `resource_assignments` | Primary key `(user_id, resource_id)` links users and resources. |
-| `operations` | UUID primary key `id`. Require foreign keys `user_id` and `resource_id`. Track the requested action and distinguish acceptance from completion. |
+| `managed_resources` | UUID primary key `id`. Require a unique combination of `(aws_account_id, region, resource_type, aws_resource_id)`. |
+| `user_resource_assignments` | Primary key `(user_id, resource_id)` links users and resources. |
+| `audit_operations` | UUID primary key `id`. Restrictive actor and composite resource references. Unique request ID, actor-scoped idempotency and one unresolved operation per resource. |
 | `audit_logs` | UUID primary key `id`. Record time, action and outcome. Optional foreign keys `user_id`, `resource_id` and `operation_id` allow a denial to be recorded even when a profile or target is unknown. |
 
 The three tables with paired keys are **junction tables**. They model
@@ -458,8 +479,8 @@ must never inherit access because it reused a name. AWS remains the
 source of truth for current infrastructure state.
 
 **Indexes.** PostgreSQL [indexes primary and unique keys](https://www.postgresql.org/docs/17/ddl-constraints.html)
-automatically. Add indexes for frequent foreign key lookups, such as
-`user_roles(role_id, user_id)` to list users by role. For history queries,
+automatically. The RBAC junction tables also index `user_roles(role_id)` and
+`role_permissions(permission_id)` for reverse lookups. For future history queries,
 index the actor or resource followed by the event time, and index
 `audit_logs(operation_id)` to trace one operation.
 

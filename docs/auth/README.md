@@ -112,9 +112,9 @@ The Vite proxy still forwards `/api` to `http://127.0.0.1:4000`.
   with `client_id` and `logout_uri`. The signed-out return to `/` leads to
   login. Do not assume logout invalidates every previously issued token.
 - **Authentication** answers who made the request. **Authorization** decides
-  which resources and actions that person may access. The dashboard uses
-  demo data. Verifying a subject grants no roles or infrastructure access.
-  Resource authorization and durable audit storage remain future work.
+  which resources and actions that person may access. Verifying a subject grants no roles or infrastructure access.
+  The [resource pages](../../apps/frontend/README.md) use the active profile permissions
+  for navigation checks. The API enforces permissions and individual assignments.
 
 ## Configure Express
 
@@ -223,9 +223,9 @@ query strings or bodies. Only a valid UUID with status `ACTIVE` becomes
 
 | Status | JSON response | Meaning |
 | --- | --- | --- |
-| 200 | `{"user":{"id":"f4cab302-f6c6-43d4-9679-a8320efe4fed","status":"ACTIVE"}}` | Internal UUID and status only |
+| 200 | `{"user":{"id":"f4cab302-f6c6-43d4-9679-a8320efe4fed","status":"ACTIVE","roles":[],"permissions":[]}}` | Active profile without assignments |
 | 401 | `{"error":"Unauthorized"}` | Missing or invalid token, with Bearer challenge |
-| 403 | `{"error":"Forbidden"}` | Missing, disabled or invalid profile |
+| 403 | `{"error":"Forbidden"}` | Missing, disabled or invalid profile or unknown grant |
 | 503 | `{"error":"Authentication unavailable"}` | Verification unavailable |
 | 503 | `{"error":"Application access unavailable"}` | Profile database unavailable or misconfigured |
 | 500 | `{"error":"Internal server error"}` | Unexpected lookup failure |
@@ -233,8 +233,8 @@ query strings or bodies. Only a valid UUID with status `ACTIVE` becomes
 The middleware logs the decision, time, action, resource and a SHA-256
 digest of the verified subject to server output. Treat this stable identifier
 as sensitive. Restrict log access. No tokens or database errors are logged.
-Future protected routes must check application access after authentication
-and then enforce their own role and resource permissions. Neither the
+For action routes follow the [middleware order](../rbac/README.md#request-authorization)
+and separately check access to the target. Neither the
 diagnostic nor browser routing supplies those permissions.
 
 ### Dashboard behavior
@@ -247,19 +247,19 @@ eight-second request timeout offers a manual retry. Other failures and
 malformed responses show **Unable to verify access**. No API error body
 is displayed and no sign-in or retry starts automatically.
 
-The guard keeps only the decision for the current check. It cancels pending
+The guard keeps the decision and permission list for the current check. It cancels pending
 work on unmount or session replacement and ignores stale responses. Logout
-and expiry discard the decision. Navigation within the mounted dashboard
-does not poll for status changes. Disabling a profile may leave demo content
-visible until the next check. Every future protected API must independently
-verify the active profile and required permissions on **every request**.
+and expiry discard the decision. The dashboard does not poll the profile endpoint.
+Visible inventory pages poll permitted resource endpoints after 30 seconds.
+Rendered inventory can remain visible until refresh or navigation. The server checks access on each request.
 
 Run `pnpm test:frontend` and `pnpm test:backend` for offline coverage.
 
 ## Future live verification
 
-Run these checks only after approval for live Cognito use. No EC2, RDS or
-STS commands are needed.
+Run these checks only after approval for live Cognito use. Keep AWS disabled
+for authentication-only checks. An assigned RDS reader can trigger live
+discovery when AWS is enabled.
 
 1. Confirm the pool, public client, managed login domain, invited test user,
    grant, scopes and exact callback and sign-out URLs in the checklist.
@@ -274,7 +274,7 @@ STS commands are needed.
    Sign out. Keep credentials and network traces private.
 4. Repeat with an independently approved active test profile. Expect a 200
    on `/api/v1/users/me` before **RDS Databases** appears, followed by the
-   public health request. Check only paths and status codes in the Network
+   public health request and, with rds:read, a resource GET. Check only paths and status codes in the Network
    panel. Do not copy tokens or export traces. If no active profile is
    available, defer this check until one is authorized.
 5. Sign out. Verify that Cognito returns to `http://localhost:5173/`, the

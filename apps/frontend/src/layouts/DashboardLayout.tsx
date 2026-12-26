@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { matchPath, Outlet, useLocation } from "react-router";
+import { matchPath, Outlet, useLocation, useOutletContext } from "react-router";
 import { Header } from "@/components/Header";
 import { Sidebar } from "@/components/Sidebar";
 import { navigation } from "@/lib/navigation";
 
 export function DashboardLayout() {
+  const permissions = useOutletContext<string[]>();
   const [collapsed, setCollapsed] = useState(false);
   const { pathname } = useLocation();
   const page = navigation.find(({ path }) => matchPath(path, pathname));
@@ -30,13 +31,14 @@ export function DashboardLayout() {
       </aside>
       <div className="min-w-0 flex-1">
         <Header
+          inventory={page?.path === "/" || (!!page && "service" in page)}
           title={title}
           group={page?.group}
           collapsed={collapsed}
           onToggle={() => setCollapsed(!collapsed)}
         />
         <main id="main" tabIndex={-1} ref={main} className="mx-auto max-w-[1480px] space-y-6 p-4 outline-none sm:p-6 xl:p-8">
-          <Outlet />
+          <Outlet context={permissions} />
         </main>
       </div>
     </div>

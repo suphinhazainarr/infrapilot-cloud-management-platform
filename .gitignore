@@ -36,6 +36,11 @@ logs/
 
 # Prisma Client is generated from the tracked schema. Keep migration SQL.
 /apps/backend/src/generated/prisma/
+# Local Prisma agent skills and installer metadata
+/apps/backend/.agents/skills/prisma-*/
+/apps/backend/.claude/skills/prisma-*/
+/apps/backend/.windsurf/skills/prisma-*/
+/apps/backend/skills-lock.json
 *.dump
 *.dump.gz
 *.backup
@@ -82,6 +87,7 @@ crash.log
 crash.*.log
 
 # Temporary files and local editor or OS metadata
+/.temp/
 tmp/
 temp/
 *.tmp

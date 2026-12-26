@@ -16,6 +16,7 @@ const enabled = {
 const identity = { Account: account, Arn: `arn:aws:sts::${account}:assumed-role/TestRole/test-session` };
 const instance = {
   DBInstanceIdentifier: "demo-db",
+  DbiResourceId: "db-" + "A".repeat(26),
   DBInstanceArn: `arn:aws:rds:us-west-2:${account}:db:demo-db`,
   Engine: "postgres",
   DBInstanceClass: "db.t3.micro",

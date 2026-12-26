@@ -51,6 +51,7 @@ test("maps eligible instances to the application DTO without raw SDK fields", as
     ClientToken: "private",
   });
   assert.deepEqual(result, [{
+    awsAccountId: account,
     instanceId: eligible.InstanceId,
     name: "Demo",
     instanceType: "t3.micro",
@@ -69,6 +70,7 @@ test("uses explicit nulls for missing fields and handles incomplete tags and inv
     Tags: [...eligible.Tags, {}, { Key: "" }, { Key: "Team" }, { Key: "__proto__", Value: "data" }],
   }, { ...eligible, LaunchTime: new Date(NaN) });
   assert.deepEqual(result[0], {
+    awsAccountId: account,
     instanceId: "i-abcdef12",
     name: null,
     instanceType: null,
@@ -157,4 +159,11 @@ test("stops after 100 pages even if every continuation token is unique", async (
     return { NextToken: String(count) };
   }), { reason: "pagination" });
   assert.equal(count, 100);
+});
+
+test("excludes a conflicting EC2 reservation owner after STS verification", async () => {
+  const result = await discover(async () => ({
+    Reservations: [{ OwnerId: "2".repeat(12), Instances: [eligible] }],
+  }));
+  assert.deepEqual(result, []);
 });

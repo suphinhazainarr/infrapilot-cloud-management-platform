@@ -1,3 +1,4 @@
+import { validResourceId } from "../../../modules/resources/identity.js";
 import type { DBInstance } from "@aws-sdk/client-rds";
 import type { EnabledAwsConfig } from "../aws.config.js";
 import { getEligibleTags } from "../aws.discovery.js";
@@ -23,12 +24,17 @@ function isStandalone(instance: DBInstance): boolean {
     !instance.ReadReplicaDBClusterIdentifiers?.length;
 }
 
+export function validDbIdentifier(id: unknown): id is string {
+  return typeof id === "string" && /^[a-z][a-z0-9-]{0,62}$/.test(id) && !id.endsWith("-") && !id.includes("--");
+}
+
 export function mapEligibleRdsInstance(
   instance: DBInstance,
   config: Pick<EnabledAwsConfig, "region" | "expectedAccountId">,
 ): RdsInstanceDto | null {
   const { DBInstanceIdentifier: id, DBInstanceArn: arn, Engine: engine, InstanceCreateTime: created } = instance;
-  if (typeof id !== "string" || !/^[a-z][a-z0-9-]{0,62}$/.test(id) || id.endsWith("-") || id.includes("--")) {
+  if (!validResourceId("RDS", instance.DbiResourceId) || instance.DBInstanceStatus === "deleted") return null;
+  if (!validDbIdentifier(id)) {
     return null;
   }
   if (!engine || !standaloneEngines.has(engine) || !isStandalone(instance)) return null;
@@ -40,6 +46,8 @@ export function mapEligibleRdsInstance(
   if (!tags) return null;
 
   return {
+    awsAccountId: config.expectedAccountId,
+    dbiResourceId: instance.DbiResourceId,
     dbInstanceIdentifier: id,
     dbInstanceArn: arn ?? null,
     engine,

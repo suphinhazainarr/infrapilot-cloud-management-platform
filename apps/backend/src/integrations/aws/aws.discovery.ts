@@ -23,21 +23,24 @@ export function getEligibleTags(source: { Key?: string; Value?: string }[] | und
 
 export async function withDiscoveryDeadline<T>(
   readInventory: (abortSignal: AbortSignal) => Promise<T>,
+  parent?: AbortSignal,
+  budgetMs = discoveryTimeoutMs,
 ): Promise<T> {
   // Also bound waits for credential providers that may outlast the SDK's transport timeout.
   const controller = new AbortController();
+  parent?.throwIfAborted();
+  const cancel = () => controller.abort(parent?.reason);
+  parent?.addEventListener("abort", cancel, { once: true });
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const error = new AwsCheckError("timeout");
-      controller.abort(error);
-      reject(error);
-    }, discoveryTimeoutMs);
+    controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+    timer = setTimeout(() => controller.abort(new AwsCheckError("timeout")), Math.min(budgetMs, discoveryTimeoutMs));
   });
 
   try {
     return await Promise.race([readInventory(controller.signal), deadline]);
   } finally {
     clearTimeout(timer);
+    parent?.removeEventListener("abort", cancel);
   }
 }

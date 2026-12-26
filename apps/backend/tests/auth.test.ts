@@ -1,52 +1,20 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { env, issuer, subject, signingKey, first, second, encode, token, keySet } from "./auth.fixture.js";
 import { once } from "node:events";
 import { createServer, get, request as httpRequest, type IncomingMessage } from "node:http";
 import { json } from "node:stream/consumers";
 import { test, type TestContext } from "node:test";
 import { FetchError } from "aws-jwt-verify/error";
 import { SimpleFetcher } from "aws-jwt-verify/https";
+import express from "express";
+import { requireAuth } from "../src/auth/auth.middleware.js";
+import { requireApplicationUser, requirePermission } from "../src/modules/users/user.middleware.js";
+import { resolveAccess, type AccessRow } from "../src/modules/users/permissions.js";
 import { createApp } from "../src/app.js";
 import { createAccessTokenVerifier } from "../src/auth/jwt.verifier.js";
 import { readEnv } from "../src/config/env.js";
 import { createDatabase } from "../src/database/database.client.js";
 import { createUserLookup, type UserLookup } from "../src/modules/users/user.repository.js";
-
-const env = {
-  COGNITO_USER_POOL_ID: "us-west-2_TestPool",
-  COGNITO_CLIENT_ID: "testclient",
-};
-const issuer = `https://cognito-idp.us-west-2.amazonaws.com/${env.COGNITO_USER_POOL_ID}`;
-const subject = "test-subject";
-
-function signingKey(kid: string, alg = "RS256") {
-  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  return {
-    privateKey,
-    jwk: { ...publicKey.export({ format: "jwk" }), kid, alg, use: "sig" },
-  };
-}
-
-const first = signingKey("first");
-const second = signingKey("second");
-const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-
-function token(claims: Record<string, unknown> = {}, header: Record<string, unknown> = {}, key = first) {
-  const now = Math.floor(Date.now() / 1_000);
-  const head = encode({ alg: key.jwk.alg, kid: key.jwk.kid, ...header });
-  const payload = encode({
-    iss: issuer, client_id: env.COGNITO_CLIENT_ID, token_use: "access",
-    sub: subject, iat: now, exp: now + 600, ...claims,
-  });
-  const input = `${head}.${payload}`;
-  const signature = sign(key.jwk.alg === "RS512" ? "RSA-SHA512" : "RSA-SHA256",
-    Buffer.from(input), key.privateKey);
-  return `${input}.${signature.toString("base64url")}`;
-}
-
-function keySet(...keys: (typeof first.jwk)[]) {
-  return new TextEncoder().encode(JSON.stringify({ keys })).buffer;
-}
 
 async function serve(
   t: TestContext,
@@ -124,7 +92,7 @@ for (const [scenario, profile] of [
     const subjects: string[] = [];
     const { checkProfile } = await serve(t, env, undefined, async (id) => {
       subjects.push(id);
-      return profile;
+      return profile && { ...profile, roles: [], permissions: [] };
     });
     await checkProfile(403, { error: "Forbidden" }, token({ "cognito:groups": ["admin"], status: "ACTIVE" }));
     assert.deepEqual(subjects, [subject]);
@@ -132,13 +100,13 @@ for (const [scenario, profile] of [
 }
 
 test("returns only the trusted active identity and rechecks status on the next request", async (t) => {
-  const profile = { id: profileId, status: "ACTIVE", cognitoSub: subject, email: "private@example.invalid" };
+  const profile = { id: profileId, status: "ACTIVE", roles: [], permissions: [], cognitoSub: subject, email: "private@example.invalid" };
   const { checkProfile, checkMe, fetchKeys } = await serve(t, env, undefined, async (id) => {
     assert.equal(id, subject);
     return profile;
   });
   const jwt = token({ id: "other", email: "other@example.invalid" });
-  await checkProfile(200, { user: { id: profileId, status: "ACTIVE" } }, jwt);
+  await checkProfile(200, { user: { id: profileId, status: "ACTIVE", roles: [], permissions: [] } }, jwt);
   profile.status = "DISABLED";
   await checkProfile(403, { error: "Forbidden" }, jwt);
   await checkMe("Bearer " + jwt, 200);
@@ -150,12 +118,12 @@ for (const [scenario, lookup, status] of [
   ["database outage", createUserLookup(() => {
     throw Object.assign(new Error("postgresql://private"), { code: "ECONNREFUSED" });
   }), 503],
-  ["unexpected failure", createUserLookup(() => { throw new TypeError("private stack"); }), 500],
+  ["unexpected database failure", createUserLookup(() => { throw new TypeError("private stack"); }), 503],
 ] as const) {
   test("sanitizes " + scenario + " without affecting authentication or health", async (t) => {
     const find = t.mock.fn(lookup);
     const { checkProfile, checkHealth, checkMe } = await serve(t, env, undefined, find);
-    await checkProfile(status, { error: status === 503 ? "Application access unavailable" : "Internal server error" });
+    await checkProfile(status, { error: "Application access unavailable" });
     await checkHealth();
     await checkMe("Bearer " + token(), 200);
     assert.equal(find.mock.callCount(), 1);
@@ -343,4 +311,65 @@ test("malformed JWKS is a verification service failure", async (t) => {
 test("unexpected verification infrastructure errors are sanitized", async (t) => {
   const { checkMe } = await serve(t, env, async () => { throw new Error("private internal details"); });
   await checkMe(`Bearer ${token()}`, 503);
+});
+
+test("permission checks use verified identity and fresh assignments on every request", async (t) => {
+  t.mock.method(SimpleFetcher.prototype, "fetch", async () => keySet(first.jwk));
+  const app = express();
+  const auth = requireAuth(readEnv(env).auth);
+  const row = { id: profileId, status: "ACTIVE", name: "ADMIN", code: "ec2:read" };
+  let rows: AccessRow[] = [row];
+  let calls = 0;
+  const profile = requireApplicationUser(async id => {
+    assert.equal(id, subject);
+    calls++;
+    return resolveAccess(rows);
+  });
+  const stop = requirePermission("ec2:stop");
+  app.use(express.json());
+  app.post("/stop", auth, profile, stop, (_req, res) => res.sendStatus(204));
+  app.post("/unknown", auth, profile, requirePermission("*" as never));
+  app.post("/no-profile", auth, stop);
+  app.post("/no-auth", stop);
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => server[Symbol.asyncDispose]());
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const port = address.port;
+  const jwt = token({ roles: ["ADMIN"], permissions: ["ec2:stop"] });
+  async function check(status: number, path = "/stop", bearer = jwt) {
+    const response = await fetch("http://127.0.0.1:" + port + path + "?permissions=ec2:stop&roles=ADMIN", {
+      method: "POST",
+      headers: {
+        ...(bearer && { Authorization: "Bearer " + bearer }),
+        "Content-Type": "application/json", "X-Roles": "ADMIN", "X-Permissions": "ec2:stop",
+      },
+      body: JSON.stringify({ id: "other", roles: ["ADMIN"], permissions: ["ec2:stop"] }),
+    });
+    assert.equal(response.status, status);
+    if (status !== 204) assert.deepEqual(await response.json(), { error: status === 401 ? "Unauthorized" : "Forbidden" });
+  }
+  await check(401, "/stop", "");
+  await check(401, "/stop", "invalid");
+  await check(401, "/no-auth");
+  await check(403, "/no-profile");
+  assert.equal(calls, 0);
+  await check(403); // ADMIN without the explicit grant
+  rows = [{ ...row, name: "OPERATOR", code: "ec2:stop" }];
+  await check(204);
+  await check(403, "/unknown");
+  rows = [{ ...rows[0], status: "DISABLED" }];
+  await check(403);
+  rows = [];
+  await check(403);
+  assert.equal(calls, 5);
+});
+
+test("profile returns resolved roles and permissions alongside identity", async (t) => {
+  const user = { id: profileId, status: "ACTIVE", roles: ["VIEWER"], permissions: ["ec2:read"] };
+  const { checkProfile } = await serve(t, env, undefined, async () => resolveAccess([
+    { id: profileId, status: "ACTIVE", name: "VIEWER", code: "ec2:read" },
+  ]));
+  await checkProfile(200, { user });
 });

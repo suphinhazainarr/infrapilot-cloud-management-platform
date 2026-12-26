@@ -2,7 +2,8 @@ import { BrowserRouter, Route, Routes } from "react-router";
 import { AuthProvider } from "@/auth/AuthProvider";
 import { RequireAuth } from "@/auth/RequireAuth";
 import { DashboardLayout } from "@/layouts/DashboardLayout";
-import { placeholders } from "@/lib/navigation";
+import { ResourcePage } from "@/pages/ResourcePage";
+import { inventories, placeholders } from "@/lib/navigation";
 import { AuthCallbackPage } from "@/pages/AuthCallbackPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
@@ -19,6 +20,9 @@ export function App() {
           <Route element={<RequireAuth />}>
             <Route element={<DashboardLayout />}>
               <Route index element={<OverviewPage />} />
+              {inventories.map(page => (
+                <Route key={page.path} path={page.path} element={<ResourcePage key={page.service} page={page} />} />
+              ))}
               {placeholders.map((page) => (
                 <Route key={page.path} path={page.path} element={<PlaceholderPage page={page} />} />
               ))}

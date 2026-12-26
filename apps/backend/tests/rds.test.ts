@@ -12,7 +12,7 @@ const config: EnabledAwsConfig = {
 };
 const managed = { Key: "ManagedBy", Value: "InfraPilot" };
 const development = { Key: "Environment", Value: "Development" };
-const eligible = { DBInstanceIdentifier: "demo-db", Engine: "postgres", TagList: [managed, development] };
+const eligible = { DbiResourceId: "db-" + "A".repeat(26), DBInstanceIdentifier: "demo-db", Engine: "postgres", TagList: [managed, development] };
 const arn = `arn:aws:rds:us-west-2:${account}:db:demo-db`;
 
 function discover(send: RdsDiscoveryClients["rds"]["send"]) {
@@ -58,6 +58,7 @@ test("maps a standalone Multi-AZ RDS instance to the DTO and omits sensitive SDK
     MasterUserSecret: { SecretArn: "private" },
   });
   assert.deepEqual(result, [{
+    awsAccountId: account, dbiResourceId: eligible.DbiResourceId,
     dbInstanceIdentifier: "demo-db",
     dbInstanceArn: arn,
     engine: "postgres",
@@ -80,6 +81,7 @@ test("uses nulls for missing fields and invalid dates while preserving zero and 
     InstanceCreateTime: new Date(NaN),
   });
   assert.deepEqual(result[0], {
+    awsAccountId: account, dbiResourceId: eligible.DbiResourceId,
     dbInstanceIdentifier: "demo-db", dbInstanceArn: null, engine: "postgres", engineVersion: null,
     dbInstanceClass: null, status: null, region: "us-west-2", availabilityZone: null,
     allocatedStorageGiB: null, multiAz: null, publiclyAccessible: null, instanceCreateTime: null,
@@ -179,4 +181,11 @@ test("stops at 100 RDS pages even when every marker is unique", async () => {
     return { Marker: String(count) };
   }), { reason: "rdsPagination" });
   assert.equal(count, 100);
+});
+
+test("RDS discovery rejects missing, mutable, malformed and deleted identities", async () => {
+  assert.deepEqual(await discoverRecords(
+    ...[undefined, "demo-db", arn, "db-short"].map(DbiResourceId => ({ ...eligible, DbiResourceId })),
+    { ...eligible, DBInstanceStatus: "deleted" },
+  ), []);
 });

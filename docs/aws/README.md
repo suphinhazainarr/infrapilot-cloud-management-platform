@@ -2,8 +2,9 @@
 
 The owner can run three read-only commands with the AWS SDK for JavaScript v3.
 All require local development mode and an explicit opt-in. Each verifies
-the caller with STS. There is no AWS HTTP route. The dashboard still uses
-static examples and the public health endpoint checks Express alone.
+the caller with STS. The [resource APIs](../api/README.md) reuse these discovery services. The [inventory pages](../../apps/frontend/README.md)
+and Overview call permitted APIs on entry, manual refresh and automatic refresh.
+The public health endpoint checks Express alone.
 
 | Root command | Scope after STS verification | Required inventory permission |
 | --- | --- | --- |
@@ -89,6 +90,10 @@ precedence. Keep integration disabled for routine development.
 
 | Variable | Behavior |
 | --- | --- |
+| `AWS_EC2_RECONCILIATION_ENABLED` | Separate EC2 observer, default `false`. Leave disabled. |
+| `AWS_RDS_RECONCILIATION_ENABLED` | RDS Start and Stop observer. Defaults to false. |
+| `AWS_RDS_OBSERVATION_MINUTES` | Whole minutes from 15 to 360. Default 90. |
+| `AWS_LIFECYCLE_ENABLED` | Shared backend EC2 and RDS mutation switch. Defaults to false. Leave disabled. |
 | `AWS_INTEGRATION_ENABLED` | Defaults to `false`. Only the exact values `true` and `false` are valid. |
 | `AWS_REGION` | Defaults to `us-west-2`, the only allowed service region. |
 | `AWS_PROFILE` | Required when enabled. Select an explicit named SSO profile such as `infrapilot-dev`. The default profile is rejected. |
@@ -98,6 +103,15 @@ precedence. Keep integration disabled for routine development.
 When disabled, unrelated AWS region, account and profile settings are ignored.
 The backend validates configuration without connecting to AWS during startup.
 All commands check AWS settings independently of the HTTP listener.
+
+HTTP discovery additionally requires the infrapilot-dev SSO profile.
+After authentication, RBAC and an assignment check, the first eligible
+request creates the shared client bundle. Each discovery verifies STS
+again and retains the CLI deadlines, retry limits and pagination guards.
+Shutdown drains HTTP requests before destroying clients. Liveness never
+contacts AWS. Only the opt-in observer can initiate reads at startup after
+the server starts listening. CLI output rules differ from the
+[authorized HTTP fields](../api/README.md#successful-responses).
 
 [Client initialization](../../apps/backend/src/integrations/aws/aws.clients.ts)
 uses `fromSSO({ profile, ... })` from `@aws-sdk/credential-provider-sso` instead
@@ -171,6 +185,9 @@ An empty result can also mean that every record was excluded. The API has
 no tag filter and can return instances from other services. The backend
 applies these checks to each [DBInstance](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_DBInstance.html).
 
+- Require a valid immutable `DbiResourceId` and exclude deleted records.
+  Both discovery DTOs carry the STS-verified account internally. Conflicting
+  EC2 reservation owners are excluded. See [resource access](../resources/README.md).
 - The optional `TagList` must contain both exact pairs `ManagedBy=InfraPilot`
   and `Environment=Development`. Duplicate keys exclude the record. Missing
   tags never trigger a `ListTagsForResource` call.
@@ -237,3 +254,149 @@ such as resource names and tags can be sensitive.
 Automated tests inject STS, EC2 and RDS responses and never need a login. No AWS
 credentials, identity details or diagnostic output belong in frontend code,
 Vite variables, HTTP responses or application storage.
+
+## EC2 lifecycle prerequisites
+
+Keep `AWS_LIFECYCLE_ENABLED=false`. The backend accepts only literal true or
+false. True requires enabled AWS integration, development mode, loopback
+binding, the infrapilot-dev SSO profile, verified account and us-west-2.
+The switch controls application execution. IAM must enforce its own boundary.
+Disabling execution leaves discovery independent. No production access,
+IAM edits, RDS mutations or live validation are part of Task 014B.
+
+Before any separately approved rollout, review the effective least-privilege
+policy, account, resource ARNs, region and tag conditions. Include only
+ec2:StartInstances, ec2:StopInstances and ec2:RebootInstances for approved
+targets and actions. Restrict ec2:DescribeInstances and ec2:DescribeInstanceAttribute
+as supported. No tagging, protection changes, termination or unrelated
+mutation authority is needed. Keep the existing discovery policy separate.
+Positive DryRunOperation results do not verify negative IAM boundaries,
+RDS permissions or access to the stop-protection attribute. Require independent
+review of denied cases and recovery before live testing.
+
+The [client factory](../../apps/backend/src/integrations/aws/aws.clients.ts)
+pins one temporary SSO credential set for the request. Both preflight passes
+verify STS account and assumed role. Each uses a single-ID
+[DescribeInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeInstances.html)
+and requires exactly one reservation and instance, matching OwnerId, ID,
+a standard us-west-2 availability zone and the exact existing tags. No
+pagination or partial results are accepted. The mapper excludes terminated
+instances. Reject Spot, nonstandard instance lifecycle, indicated service
+management and Auto Scaling group tags. These indicators cannot detect
+every external controller. Only tag and assign independently verified
+standalone instances. All three actions conservatively require EBS roots,
+matching state names and public low-byte state codes.
+
+| SDK action | Required current state and checks |
+| --- | --- |
+| [StartInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_StartInstances.html) | stopped (80). Starting can incur compute charges. |
+| [StopInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_StopInstances.html) | running (16). [DescribeInstanceAttribute](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeInstanceAttribute.html) must return the same ID and disableApiStop explicitly false. Denial or missing evidence blocks execution. No force, hibernation or shutdown bypass. |
+| [RebootInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_RebootInstances.html) | running (16). Acknowledgement means the reboot was queued. A hard reboot is possible. |
+
+The SDK builds only InstanceIds with one validated ID. Reads keep the
+existing two-attempt limit. Credential resolution and each inspection have
+30-second bounds. The separate lazy mutation client uses maxAttempts 1,
+3-second connection and 7-second request timeouts plus a 12-second abort
+signal. Automatic retries after an interrupted reboot could reboot the same
+machine twice. Abort cannot retract a request already received.
+
+Require single-attempt HTTP 200 metadata with a provider request ID. Start
+and Stop also require one matching change from stopped to pending or running
+to stopping. The installed v3 reboot command exposes only metadata.
+Only recognized EC2 client rejections with a single-attempt 400/403 response
+and request ID count as definitive. Treat unexpected shapes, server errors,
+lost connections and timeouts as ambiguous. EC2 reads can be eventually
+consistent. Checks and execution cannot be atomic across AWS and PostgreSQL.
+See the [outcome and recovery design](../audit/README.md#ec2-completion-and-recovery).
+
+## EC2 reconciliation reads
+
+Keep `AWS_EC2_RECONCILIATION_ENABLED=false`. The backend accepts only literal
+`true` and `false`. Enabling it requires AWS integration, loopback development,
+the infrapilot-dev profile, expected account and us-west-2. It works with
+execution disabled so existing operations can be observed independently.
+Enabling execution alone never starts observation.
+
+The observer pins temporary credentials per batch and uses only STS
+GetCallerIdentity and EC2 [DescribeInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeInstances.html)
+for each eligible target. It requires the same assumed-role identity checks,
+reservation owner, exact single registered ID, standard regional zone and
+unique ManagedBy=InfraPilot and Environment=Development tags as targeted
+discovery. It needs no lifecycle IAM permission. Credential resolution and
+each inspection have separate 30-second limits, STS has a 20-second limit
+and reads use at most two SDK attempts. The observation budget can shorten
+inspection. Cancellation stops waiting for credentials even if the SSO
+provider finishes separately. Shutdown aborts active STS and EC2 reads.
+
+See [EC2 state changes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-lifecycle.html).
+Start requires running (16) and Stop requires stopped (80), matching both
+the name and low byte. EC2 reads are eventually consistent. One matching
+observation suffices for this MVP and cannot establish readiness, exclusive
+causation or lasting state. [RebootInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_RebootInstances.html)
+queues a request. Running through a reboot cannot establish a new boot.
+
+Before any separately approved live test, confirm the actual runtime grants,
+negative IAM boundaries, stop attribute access, standalone targets, reviewed
+recovery authority and owner approval. Live reboot testing remains blocked
+pending independent boot evidence and a reviewed resolution mechanism.
+
+## RDS lifecycle safety
+
+Keep `AWS_LIFECYCLE_ENABLED=false` and `AWS_RDS_RECONCILIATION_ENABLED=false`.
+Only exact lowercase true or false values are accepted. Both switches require
+AWS integration, local development, loopback binding, infrapilot-dev temporary
+SSO credentials, expected account and us-west-2. Enabling the shared execution
+switch now enables **both** EC2 and RDS routes subject to authorization.
+Neither observer enables execution. The RDS observer can operate by itself.
+
+[DescribeDBInstances](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_DescribeDBInstances.html)
+resolves a single name before dispatch and uses a dbi-resource-id filter
+during reconciliation. Both paths verify STS, the exact immutable identity
+or requested name, a matching account/region/name ARN, standard regional
+zone and unique ManagedBy=InfraPilot and Environment=Development tags.
+Missing, competing or inconsistent scope information fails closed.
+
+The MVP supports standalone Single-AZ PostgreSQL only. MultiAZ must be
+explicitly false. Exclude clusters, Aurora, RDS Custom, replica sources
+and targets, conflicting managed configuration indicators and pending
+rename or Multi-AZ enablement. These deliberately conservative limits
+are narrower than AWS support. The existing inventory scope is unchanged.
+
+| SDK command and AWS API | Source status | Expected acknowledgement status | Completion evidence |
+| --- | --- | --- | --- |
+| [StartDBInstanceCommand](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_StartDBInstance.html) | stopped | starting | available |
+| [StopDBInstanceCommand](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_StopDBInstance.html) | available | stopping | stopped |
+| [RebootDBInstanceCommand](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_RebootDBInstance.html) | available | rebooting | Independent review required |
+
+Only the verified DBInstanceIdentifier is sent. No ForceFailover,
+DBSnapshotIdentifier, modification, cluster, snapshot or deletion operation
+is available. Reject all other source states. The service pins a single
+temporary credential set per request. Reads allow two attempts with separate
+30-second credential and inspection bounds and a 20-second STS cap. The
+lazy mutation client allows one attempt with 3-second connect, 7-second
+request and 12-second abort limits. Aborting cannot retract a command.
+
+The application conservatively requires one HTTP 200 attempt, a provider
+request ID, the matching name, immutable ID, ARN and expected transition
+in the returned DBInstance. The audit layer stores only UUID-shaped provider
+IDs. Unexpected acknowledgement shapes, transport loss, timeouts and server
+faults leave the outcome uncertain. Recognized single-attempt client
+rejections with matching response metadata can record FAILED.
+
+[Stopping an instance](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_StopInstance.html)
+is temporary. RDS automatically starts it after seven consecutive stopped
+days. Provisioned storage, applicable IOPS and backup storage charges
+continue. Public IPv4 charges may also apply. A completed Stop receipt
+remains historical after an automatic restart.
+[Starting](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_StartInstance.html)
+can take minutes or hours.
+[Rebooting](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_RebootInstance.html)
+interrupts database service and can apply pending parameter changes.
+
+Before separately approved live testing, review effective rds:DescribeDBInstances,
+rds:StartDBInstance, rds:StopDBInstance and rds:RebootDBInstance access,
+resource ARNs, tag conditions and explicit negative cases. Restrict renames,
+replacement and competing automation independently. Verify both providers'
+IAM exposure, the database grants, outage window, costs, SSO session lifetime
+and owner recovery plan. EC2 dry runs do not validate RDS IAM. Live reboot
+testing remains blocked pending reliable attribution or controlled recovery.

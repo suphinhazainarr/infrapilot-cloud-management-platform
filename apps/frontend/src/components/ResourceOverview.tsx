@@ -1,38 +1,45 @@
 import { ChevronLeft, ChevronRight, Cpu, Database } from "lucide-react";
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { Link } from "react-router";
+import { ResourceStatusBadge } from "@/components/ResourceStatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
-import type { DemoResource } from "@/lib/demo";
+import type { Resource } from "@/lib/api/resources";
 import { cn } from "@/lib/utils";
 
 const pageSize = 6;
 
-export function ResourceOverview({ resources }: { resources: DemoResource[] }) {
-  const [start, setStart] = useState(0);
+export function ResourceOverview({ resources }: { resources: Resource[] }) {
+  const [offset, setStart] = useState(0);
+  const start = offset < resources.length ? offset : 0;
+  if (offset !== start) setStart(start);
   const end = Math.min(start + pageSize, resources.length);
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Resource overview</CardTitle>
+        <CardTitle>Authorized resources</CardTitle>
         <span className="text-xs font-medium text-muted-foreground">{resources.length} total</span>
       </CardHeader>
-      <table className="w-full text-left text-sm">
-        <caption className="sr-only">Demo resources by service, environment and status</caption>
+      <table className="w-full table-fixed [overflow-wrap:anywhere] text-left text-sm">
+        <caption className="sr-only">Authorized resources by service, environment and status</caption>
         <thead className="border-b bg-slate-50 text-xs text-muted-foreground">
           <tr className="[&>th]:py-3 [&>th]:font-medium">
-            <th className="pl-4 sm:w-[37%] sm:pl-5">Resource name</th>
+            <th className="pl-4 w-[57%] sm:w-[37%] sm:pl-5">Resource name</th>
             <th className="hidden w-[15%] sm:table-cell">Type</th>
             <th className="hidden w-[26%] sm:table-cell">Environment</th>
             <th className="pr-4 text-right sm:pr-5 sm:text-left">Status</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
-          {resources.slice(start, end).map(({ name, type, environment, status }) => {
+          {resources.slice(start, end).map(item => {
+            const ec2 = "instanceId" in item;
+            const type = ec2 ? "EC2" : "RDS";
+            const name = ec2 ? item.name ?? item.instanceId : item.dbInstanceIdentifier;
+            const { environment, region } = item;
             const Icon = type === "EC2" ? Cpu : Database;
             return (
-              <tr key={name} className="h-15">
+              <tr key={type + (ec2 ? item.instanceId : item.dbInstanceIdentifier)} className="h-15">
                 <th scope="row" className="pl-4 font-medium sm:pl-5">
                   <div className="flex items-center gap-2.5">
                     <span className={cn(
@@ -42,7 +49,8 @@ export function ResourceOverview({ resources }: { resources: DemoResource[] }) {
                       <Icon size={17} aria-hidden="true" />
                     </span>
                     <div className="text-[13px] sm:text-sm">
-                      {name}
+                      <Link to={ec2 ? "/ec2" : "/rds"} className="text-primary hover:underline">{name}</Link>
+                      <div className="text-xs font-normal text-muted-foreground">{region}</div>
                       <div className="text-xs font-normal text-muted-foreground sm:hidden">{type} · {environment}</div>
                     </div>
                   </div>
@@ -50,10 +58,7 @@ export function ResourceOverview({ resources }: { resources: DemoResource[] }) {
                 <td className="hidden text-muted-foreground sm:table-cell">{type}</td>
                 <td className="hidden text-muted-foreground sm:table-cell">{environment}</td>
                 <td className="pr-4 text-right sm:pr-5 sm:text-left">
-                  <Badge variant={status} className="capitalize">
-                    <span className={cn("size-1.5 rounded-full", status === "running" ? "bg-emerald-500" : "bg-orange-500")} />
-                    {status}
-                  </Badge>
+                  <ResourceStatusBadge item={item} />
                 </td>
               </tr>
             );

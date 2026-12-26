@@ -7,14 +7,14 @@ export const overview = {
   icon: LayoutDashboard,
 };
 
-export const placeholders = [
+export const inventories = [
   {
     path: "/ec2",
     title: "EC2 Instances",
     group: "Workspace",
     icon: Cpu,
     description: "View the compute instances assigned to you and check their current state.",
-    unavailable: "Instance inventory and controls are unavailable in demo mode.",
+    service: "ec2",
   },
   {
     path: "/rds",
@@ -22,8 +22,11 @@ export const placeholders = [
     group: "Workspace",
     icon: Database,
     description: "Review the status and configuration of your relational databases.",
-    unavailable: "Database inventory and controls are unavailable in demo mode.",
+    service: "rds",
   },
+] as const;
+
+export const placeholders = [
   {
     path: "/activity",
     title: "Activity Logs",
@@ -50,4 +53,4 @@ export const placeholders = [
   },
 ];
 
-export const navigation = [overview, ...placeholders];
+export const navigation = [overview, ...inventories, ...placeholders];

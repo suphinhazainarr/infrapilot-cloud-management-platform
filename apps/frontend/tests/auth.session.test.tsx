@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { User, UserManager } from "oidc-client-ts";
+import { testUser } from "./user.fixture";
+import { UserManager } from "oidc-client-ts";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/App";
 import * as authConfig from "@/auth/auth.config";
@@ -15,21 +16,6 @@ function pendingProfile() {
   const pending = new Promise<Response>((done) => { resolve = done; });
   vi.mocked(fetch).mockReturnValueOnce(pending);
   return resolve;
-}
-
-function testUser(returnTo = "/") {
-  const now = Math.floor(Date.now() / 1000);
-  return new User({
-    profile: {
-      sub: "test-user", email: "test.user@example.invalid", iss: "test", aud: "testclient", iat: now, exp: now + 600,
-    },
-    token_type: "Bearer",
-    access_token: "private-access",
-    id_token: "private-id",
-    refresh_token: "private-refresh",
-    expires_at: now + 600,
-    userState: { returnTo },
-  });
 }
 
 beforeEach(() => {
@@ -54,7 +40,8 @@ test("a successful callback runs once and restores an approved route without cal
   expect(await screen.findByRole("heading", { name: "RDS Databases" })).toBeTruthy();
   expect(callback).toHaveBeenCalledTimes(1);
   expect(window.location.href).toBe("http://localhost:5173/rds");
-  expect(screen.getByText("Demo mode")).toBeTruthy();
+  expect(screen.getByText("Read only")).toBeTruthy();
+  expect(screen.getByText("Access denied")).toBeTruthy();
   expect(screen.getByRole("button", { name: /user menu for test.user@example.invalid/i })).toBeTruthy();
   expect(document.body.textContent).not.toContain("private-");
   await waitFor(() => {
@@ -218,7 +205,7 @@ test.each(["?error=private-error&state=private-state", "?code=private-code", ""]
     visit("/auth/callback" + query);
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(document.body.textContent).not.toContain("private-");
-    expect(window.location.href).toBe("http://localhost:5173/auth/callback");
+    await waitFor(() => expect(window.location.href).toBe("http://localhost:5173/auth/callback"));
     expect(UserManager.prototype.signinCallback).toHaveBeenCalledTimes(query.includes("state=") ? 1 : 0);
     fireEvent.click(screen.getByRole("link", { name: /back to sign in/i }));
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();

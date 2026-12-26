@@ -1,15 +1,61 @@
 # InfraPilot
 
-InfraPilot is a planned self-service web application for non-technical users
-to view and manage authorized Amazon EC2 and RDS resources without opening
-the AWS Management Console.
+InfraPilot is a self-service dashboard for viewing assigned Amazon EC2
+instances and RDS databases without opening the AWS Management Console.
+It refreshes authorized inventory automatically while the page is visible.
 
-**Status — Task 010B-FE, dashboard access.** Express verifies Cognito
+**Development checkpoint.** The dashboard remains read-only. The backend
+implements Start, Stop and Reboot, persistent PostgreSQL audit records and
+optional Start/Stop reconciliation. Execution and both observers default to
+off. Enabling execution alone cannot unlock the UI. The backend still needs
+[per-resource action availability and a receipt lookup](docs/api/README.md#proposed-capability-contract-for-owner-review).
+Reloading the page loses local receipts. An accepted request does not prove
+completion, and a running resource cannot establish that a reboot completed.
+
+**443 tests passed across the recorded runs through Task 014E.** The offline
+suites passed 282 backend and 153 frontend tests. A separate run passed all
+eight integration tests on disposable PostgreSQL 17.12. They verified audit
+persistence across reconnects, restricted grants, competing inserts and
+claims, and reconciliation transitions with synthetic resource states.
+Live AWS lifecycle operations and full server restart recovery remain untested.
+
+The [PostgreSQL integration checks](docs/audit/README.md#disposable-postgresql-verification)
+run separately from the offline suites. The [additional concurrency tests](apps/backend/tests/audit.concurrency.integration.ts)
+require separate synthetic fixtures and a per-run cluster marker. Never run
+them against the application database or its shadow database.
+
+The backend exposes
+[GET /api/v1/resources/ec2 and GET /api/v1/resources/rds](docs/api/README.md).
+Each requires [RBAC](docs/rbac/README.md) and an explicit
+[resource assignment](docs/resources/README.md). AWS is disabled by default.
+Express verifies Cognito
 access tokens for `GET /api/v1/auth/me` independently of PostgreSQL.
 `GET /api/v1/users/me` also requires an active, manually provisioned
-profile. Sign-in never creates or activates users. The dashboard
-uses illustrative data and a public health check. The owner's read-only AWS
+profile. Sign-in never creates or activates users. The [inventory pages](apps/frontend/README.md)
+and overview show authorized results. The owner's read-only AWS
 CLI diagnostics remain separate and disabled by default.
+
+## Implemented milestones
+
+- 012A adds the assignment schema and offline authorization checks.
+- 012B adds authenticated read-only EC2 and RDS list APIs.
+- 012C connects the EC2 and RDS pages and adds manual refresh.
+- 012D adds the live overview and automatic refresh.
+- 013A adds the [operation audit schema and migration](docs/audit/README.md).
+- 013B adds an [internal audit service](docs/audit/README.md#service-contract)
+  and a separate [column grants migration](docs/audit/README.md#owner-deployment).
+  Deployment is manual.
+- 014B adds [EC2 Start, Stop and Reboot endpoints](docs/api/README.md#ec2-lifecycle)
+  behind a separate backend switch. Keep execution disabled.
+- 014B.1 adds [internal Start and Stop observation](docs/audit/README.md#ec2-completion-and-recovery).
+  It can resume after restart independently of mutation enablement.
+- 014C adds [RDS lifecycle endpoints](docs/api/README.md#rds-lifecycle)
+  and [RDS reconciliation](docs/audit/README.md#rds-completion-and-recovery).
+  The execution switch now covers both services. Keep both observers off.
+- 014D connects the [frontend lifecycle flow](apps/frontend/README.md#lifecycle-controls)
+  to the six existing POST routes. Confirmation and submission are exercised
+  offline only. Check [disabled behavior](apps/frontend/README.md#verify-task-014d-with-execution-disabled)
+  before considering any further integration.
 
 ## Planned MVP
 
@@ -19,16 +65,15 @@ CLI diagnostics remain separate and disabled by default.
   Confirm disruptive operations and show changes in progress.
 - Provide an audit history of requests, actors, affected resources and outcomes.
 
-Approved infrastructure features will use the real AWS SDK. Mock SDK
-responses belong only in automated tests. The dashboard fixtures are
-illustrative UI data. Termination and permanent deletion are outside the MVP.
+Backend integrations use the AWS SDK for JavaScript v3. Mock SDK
+responses belong only in automated tests. Termination and permanent deletion are outside the MVP.
 
-## Proposed architecture
+## Architecture
 
-The React client will send requests to a single Express backend. The backend
-will validate inputs, check permissions for each resource and action, and
-coordinate AWS operations using IAM roles and temporary credentials. AWS
-credentials will stay out of the browser.
+The React client sends requests to a single Express backend. The backend
+validates inputs, checks permissions for each resource and action, and
+coordinates AWS operations using IAM roles and temporary credentials. AWS
+credentials stay out of the browser.
 
 A modular monolith keeps resource management, authorization and auditing in
 one deployable backend. This gives the team one place to enforce access rules
@@ -56,7 +101,7 @@ while keeping EC2 and RDS logic in separate modules.
 ## Local application database
 
 Cognito handles sign-in and passwords. PostgreSQL stores application
-profiles and, later, permissions and business records. The local
+profiles and, after the reviewed migration, the RBAC catalog. The local
 [`postgres` service](compose.yaml) is independent of the demonstration RDS
 instance. Its named volume retains data across stops. Docker publishes only
 to `127.0.0.1:5433` by default because port 5432 was occupied on the development
@@ -70,6 +115,8 @@ settings in place, the owner can run the following from the repository root.
 ```powershell
 pnpm db:up
 pnpm db:status
+pnpm db:migrate:status
+# Review all pending SQL and the target before deploying.
 pnpm db:migrate:deploy
 pnpm db:migrate:status
 pnpm db:check
@@ -93,9 +140,13 @@ an approved account assignment, even for a single account.
 
 | Backend setting | Local behavior |
 | --- | --- |
-| `AWS_INTEGRATION_ENABLED=false` | Disabled by default. Only development can enable the diagnostics. |
+| `AWS_INTEGRATION_ENABLED=false` | Disabled by default. Only development can enable discovery. |
+| `AWS_EC2_RECONCILIATION_ENABLED=false` | Separate development observer. Leave disabled during offline verification. |
+| `AWS_RDS_RECONCILIATION_ENABLED=false` | Independent RDS observer. Leave disabled. |
+| `AWS_RDS_OBSERVATION_MINUTES=90` | RDS observation window in whole minutes from 15 through 360. |
+| `AWS_LIFECYCLE_ENABLED=false` | Shared EC2 and RDS execution switch. Leave disabled pending IAM and recovery review. |
 | `AWS_REGION=us-west-2` | Only supported service region |
-| `AWS_PROFILE=infrapilot-dev` | Example named IAM Identity Center profile. Explicit selection required when enabled. |
+| `AWS_PROFILE=infrapilot-dev` | Named IAM Identity Center profile required for resource API discovery. |
 | `AWS_EXPECTED_ACCOUNT_ID=` | Supply the trusted 12-digit account ID locally when enabled. |
 
 The default check prints `AWS integration: disabled. No AWS request made.`
@@ -188,9 +239,25 @@ keeps ARNs and tags internal. The command never opens a database connection.
 
 **Security boundary.** The IAM role may have wider visibility than either
 listing shows. Application sign-in grants no infrastructure permissions.
-No HTTP route exposes EC2 or RDS inventory. Normal backend startup, tests
-and health checks make no AWS calls. Production infrastructure access
+The resource APIs return only authorized inventory. Default startup, tests
+and health checks make no AWS calls. The explicitly enabled observer can
+contact AWS after the server begins listening. Production infrastructure access
 and changes remain disabled.
+
+### EC2 and RDS lifecycle safety
+
+Use [offline verification](docs/api/README.md#offline-owner-verification).
+Review the [RDS restrictions and charges](docs/aws/README.md#rds-lifecycle-safety).
+Only assigned standalone Single-AZ PostgreSQL development instances qualify.
+RDS automatically restarts stopped databases after seven consecutive days.
+Storage and backup costs continue while stopped.
+The [AWS prerequisites](docs/aws/README.md#ec2-lifecycle-prerequisites)
+extend beyond discovery. A positive DryRun does not establish that disallowed
+targets are denied. No live testing is authorized by this change.
+The [audit recovery design](docs/audit/README.md#ec2-completion-and-recovery)
+allows verified Start and Stop outcomes to release their reservations.
+Reboots and UNKNOWN outcomes remain reserved. Keep live tests blocked
+pending IAM, evidence and recovery review.
 
 ## Frontend authentication
 
@@ -229,8 +296,8 @@ signature, issuer, client, token type, times and subject. It retrieves public
 signing keys on demand. Only the verified subject is returned as `user.id`.
 The response carries `Cache-Control: no-store`.
 
-Use the same header on `GET /api/v1/users/me` to obtain the internal UUID
-and `ACTIVE` status. Missing and disabled profiles both receive 403.
+Use the same header on `GET /api/v1/users/me` to obtain the internal UUID,
+`ACTIVE` status, roles and permissions. Missing and disabled profiles both receive 403.
 Unavailable profile storage returns 503. Review the
 [profile contract](docs/auth/README.md#application-profile-access) and
 [migration and provisioning steps](docs/database/README.md#manual-profile-provisioning).
@@ -250,26 +317,39 @@ The [route guard](apps/frontend/src/auth/RequireAuth.tsx) protects the
 dashboard layout and all its pages. The header displays the signed-in
 email when available and provides **Sign out**. No role is inferred.
 Browser routing controls the UI only. The backend authenticates the caller
-of `/api/v1/auth/me`. Real inventory still requires per-resource authorization.
+of `/api/v1/auth/me`. The resource APIs additionally check permissions and assignments.
 
 | Route | Page | Available now |
 | --- | --- | --- |
 | `/login` | Sign in | Public entry to Cognito managed login |
 | `/auth/callback` | OIDC callback | Public sign-in response handling |
-| `/` | Overview | Demo totals, environment filter, paginated resource list and example activity |
-| `/ec2` | EC2 Instances | Placeholder for the instance inventory |
-| `/rds` | RDS Databases | Placeholder for the database inventory |
+| `/` | Overview | Authorized totals, environment filter, paginated resources and activity placeholder |
+| `/ec2` | EC2 Instances | Authorized inventory, status totals, manual and automatic refresh |
+| `/rds` | RDS Databases | Authorized databases, configuration, manual and automatic refresh |
 | `/activity` | Activity Logs | Placeholder for audit history |
 | `/users` | User Access | Placeholder for access management |
 | `/settings` | Settings | Placeholder for workspace preferences |
 | Other client paths | Page not found | 404 view with a link back to the overview |
 
-[Demo data](apps/frontend/src/lib/demo.ts) is a fixed, typed snapshot.
-The environment filter selects the resources used for all four counts, the
-table and related activity. Names, states, environments and relative times
-are examples. They never update AWS or indicate that an operation succeeded.
-There are no infrastructure management APIs, real metrics, persistent settings
-or stored audit logs. Only the backend reads the application profile.
+Overview reads permitted EC2 and RDS collections concurrently using the
+in-memory access token. Totals and rows use the same environment filter.
+EC2 `running` and RDS `available` are active. Only `stopped` counts as
+stopped. All other states count separately. Failed reads clear affected
+rows. Incomplete totals are labeled and unavailable counts show a dash.
+Only successful reads can confirm an empty inventory.
+
+The visible resource page polls each permitted service 30 seconds after
+success. Manual refresh resets the timer. Hidden tabs abort reads and
+resume on return. Leaving a route cancels its inventory reads. Pending
+lifecycle requests belong to the authenticated dashboard session.
+Access failures stop polling for the affected service or session. Temporary
+failures back off before pausing. Multiple users or tabs can increase AWS
+discovery calls and throttling. Polling performs no infrastructure changes.
+[Lifecycle controls](apps/frontend/README.md#lifecycle-controls) remain disabled
+pending authenticated per-resource action availability. The dashboard has no
+live metrics or audit history endpoint.
+See the [refresh details](apps/frontend/README.md#refresh-and-failures)
+and [owner verification steps](apps/frontend/README.md#owner-verification).
 
 ### Frontend architecture
 
@@ -277,8 +357,8 @@ or stored audit logs. Only the backend reads the application profile.
   [App.tsx](apps/frontend/src/App.tsx). [DashboardLayout](apps/frontend/src/layouts/DashboardLayout.tsx)
   keeps the sidebar and header mounted while the active page fills its
   `Outlet`. The desktop sidebar and mobile drawer share
-  [navigation metadata](apps/frontend/src/lib/navigation.ts). The five
-  planned pages reuse a single placeholder template.
+  [navigation metadata](apps/frontend/src/lib/navigation.ts). The three
+  remaining unfinished pages reuse a single placeholder template.
 - A single `BackendStatus` in the header owns the connection state across
   page changes. The [health client](apps/frontend/src/lib/health.ts) verifies
   HTTP 200 and both expected JSON fields. Leaving the dashboard cancels a
@@ -346,7 +426,7 @@ seconds, verify the backend host and port, then select **Retry**.
 | Command | Purpose |
 | --- | --- |
 | `pnpm typecheck:frontend` | Check the React code and Vite configuration |
-| `pnpm test:frontend` | Run offline authentication and routing tests in jsdom |
+| `pnpm test:frontend` | Run offline authentication, inventory, lifecycle and routing tests in jsdom |
 | `pnpm build:frontend` | Type-check and build into `apps/frontend/dist/` |
 | `pnpm preview:frontend` | Serve the build locally at the URL printed by Vite |
 

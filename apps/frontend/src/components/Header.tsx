@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight, FlaskConical, Menu, PanelLeft } from "lucide-react";
+import { ChevronRight, Eye, FlaskConical, Menu, PanelLeft } from "lucide-react";
 import { BackendStatus } from "@/components/BackendStatus";
 import { Sidebar } from "@/components/Sidebar";
 import { UserMenu } from "@/components/UserMenu";
@@ -26,13 +26,14 @@ function MobileNavigation() {
 }
 
 type HeaderProps = {
+  inventory: boolean;
   title: string;
   group?: string;
   collapsed: boolean;
   onToggle: () => void;
 };
 
-export function Header({ title, group, collapsed, onToggle }: HeaderProps) {
+export function Header({ inventory, title, group, collapsed, onToggle }: HeaderProps) {
   return (
     <header className="sticky top-0 z-20 flex flex-wrap items-center gap-x-2 border-b bg-card px-4 sm:h-18 sm:flex-nowrap sm:px-6 xl:px-8">
       <div className="flex min-h-14 min-w-0 flex-1 items-center gap-1.5 text-sm font-medium sm:gap-3">
@@ -54,10 +55,16 @@ export function Header({ title, group, collapsed, onToggle }: HeaderProps) {
         )}
         <span className="truncate">{title}</span>
       </div>
-      <Badge variant="demo" className="max-[360px]:px-2 sm:order-1 sm:mx-1">
-        <FlaskConical size={14} className="max-[360px]:hidden" aria-hidden="true" />
-        Demo mode
-      </Badge>
+      {inventory ? (
+        <Badge className="bg-blue-50 text-blue-800 sm:order-1 sm:mx-1">
+          <Eye size={14} aria-hidden="true" /> Read only
+        </Badge>
+      ) : (
+        <Badge variant="demo" className="max-[360px]:px-2 sm:order-1 sm:mx-1">
+          <FlaskConical size={14} className="max-[360px]:hidden" aria-hidden="true" />
+          Demo mode
+        </Badge>
+      )}
       <UserMenu />
       <BackendStatus />
     </header>

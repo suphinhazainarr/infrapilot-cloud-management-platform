@@ -1,3 +1,4 @@
+import { LifecycleProvider } from "@/hooks/useLifecycle";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useAuth } from "react-oidc-context";
 import { Navigate, Outlet, useLocation } from "react-router";
@@ -52,7 +53,11 @@ function ApplicationAccess({ session }: { session: Session }) {
   if (decision?.check !== check || user?.expired !== false) {
     return <SessionLoading message="Checking your access…" />;
   }
-  if (decision.result === "authorized") return <Outlet />;
+  if (typeof decision.result === "object") return (
+    <LifecycleProvider access={decision.result}>
+      <Outlet context={decision.result.permissions} />
+    </LifecycleProvider>
+  );
   return (
     <AccessNotice result={decision.result} signOut={session.signOut}
       retry={() => setAttempt((value) => value + 1)} />
