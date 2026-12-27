@@ -19,24 +19,23 @@ Missing states display as **Unknown**.
 
 A dash means that service has no successful result. Partial totals identify
 the service included. With neither service available, totals are withheld.
-A successful result can have zero matching rows. Recent activity explains
-that history awaits audit logging. Lifecycle operations remain disabled.
+A successful result can have zero matching rows. Recent activity links pending work
+to the service cards. The overview does not show an audit history.
 
 ## Lifecycle controls
 
-Start, Stop and Reboot stay disabled for every user. The inventory API
-does not report which actions the backend allows on a specific resource.
-[verifiedActions](src/lib/lifecycleAvailability.ts) therefore returns an
-empty list. Neither an administrator role nor enabling the backend switch
-alone unlocks these buttons. There is no browser override.
-
-Offline tests supply actions through a test spy and mock HTTP. They exercise
-the following behavior in [LifecycleControls](src/components/LifecycleControls.tsx)
-and the [session provider](src/hooks/useLifecycle.tsx).
+Task 014H validates [lifecycle capabilities](../../docs/api/README.md#lifecycle-capabilities)
+from authenticated inventory. [verifiedActions](src/lib/lifecycleAvailability.ts)
+accepts only a decision with enabled true, busy false and one lowercase
+Start or Stop action. Missing, malformed or ambiguous evidence leaves
+controls disabled. Inventory timestamps more than 60 seconds from browser
+time cannot authorize an action. Eligibility expires 60 seconds after observation
+and is checked again on confirmation. Refreshing, going offline or hiding the page invalidates
+an open confirmation. Reboot is disabled in both the UI and the POST client.
 
 - An ACTIVE ADMIN or OPERATOR needs both service read and exact action
   permissions. A VIEWER alone cannot act. Only Development in us-west-2
-  qualifies. Start requires `stopped`. Stop and Reboot require EC2
+  qualifies. Start requires `stopped`. Stop requires EC2
   `running` or RDS `available`. RDS also requires PostgreSQL and explicit
   Single-AZ configuration. Unknown or transitional states disable all
   actions. The backend independently enforces assignment and eligibility.
@@ -49,42 +48,46 @@ and the [session provider](src/hooks/useLifecycle.tsx).
   credential loading, two 30-second inspections, authentication, database
   work and a single 12-second dispatch. No automatic retry or replay occurs.
   Leaving the page or aborting a browser request cannot undo an operation.
-- An accepted request triggers an inventory refresh. An observed state
-  cannot prove completion. Pending, accepted and uncertain outcomes lock
-  that resource across dashboard navigation for the current session.
-  Receipts are held in memory and disappear on reload or sign-out.
-  There is no operation status endpoint. If the outcome is uncertain,
-  give the verified request ID, when available, to an administrator for
-  [recovery](../../docs/audit/README.md) before any further action.
+- The authenticated [operation clients](src/lib/api/operations.ts) validate
+  [status and recovery responses](../../docs/api/README.md#operation-status-and-recovery).
+  At sign-in or reload, actions wait for a complete unresolved list.
+  Failure or truncation locks actions until a new session check or reload.
+  Historical Reboot reservations are readable and cannot be submitted.
 
 ### Receipts and visibility
 
-The [client contract](../../docs/api/README.md#task-014d-client-contract)
-distinguishes a stored receipt from a new acknowledgement. The browser
-shows completion only on a matching `SUCCEEDED` receipt. Only `SUCCEEDED`
-and `FAILED` release the local lock. A denial, a conflict, disabled execution
-or an unavailable service without a terminal receipt conservatively leaves
-the card locked. A 401 expires the session. An interrupted or invalid response
-shows uncertainty. Raw transport, AWS and database errors are never displayed.
+The [tracker](src/lib/operationTracker.ts) matches the service and the
+actor-specific resourceRef. An RDS rename preserves the match. A replacement
+with the same name has a different reference. Only matching resource cards
+display feedback. Inventory always displays the last observed provider state.
 
-On acceptance or verified success, the existing inventory hook refreshes
-the affected service. If a read is active it queues one subsequent read.
-Normal visibility and access restrictions still apply. No polling loop
-tracks operations. The optional backend observers reconcile only accepted
-Start and Stop requests. Even if they record success, this client cannot
-read the updated record. Reboot requires independent evidence. An unchanged
-running or available state cannot establish that a restart occurred.
+REQUESTED, IN_PROGRESS, ACCEPTED and UNKNOWN reserve the target.
+UNKNOWN stops polling and requires investigation. For the first three
+statuses, a single session queue schedules a GET five seconds after each
+successful read. Hidden or offline tabs cancel active reads and resume
+them when visible and online. Each operation GET has a 12-second timeout. Temporary errors back off for 10, 20 and 40 seconds. Four consecutive
+failures, 120 attempts or ten minutes pause tracking without unlocking.
+Only a verified SUCCEEDED or FAILED receipt releases a tracked reservation.
+Acceptance and terminal results trigger a new inventory request. An older
+in-flight read cannot authorize another action. Leaving the service page
+defers its next inventory read until that page or Overview mounts.
 
-The session retains receipts by service and public identifier. Feedback
-appears only while the matching card is visible. A failed inventory read,
-loss of assignment or an RDS rename can hide it. A reused database name
-cannot establish immutable identity. A reload, logout, expiry, token or
-identity change discards local state and ignores late responses. Separate
-tabs do not share locks, keys or receipts. The persistent backend reservation
-protects unresolved audit records across users and tabs. Missing feedback
-never establishes that it is safe to resubmit.
+After an interrupted or unverifiable POST, one additional unresolved GET
+looks for a matching reservation and triggers an inventory refresh. A known
+request ID must also match. Missing feedback cannot establish failure.
+Do not resubmit an uncertain intent. Ask an administrator to investigate
+using the verified request ID if available. A lost response without a
+persisted receipt cannot be recovered after reload. Browser storage is
+never used for receipts or keys. Tabs have independent in-memory state.
+Backend reservations and mutation checks remain authoritative.
 
-### Verify Task 014D with execution disabled
+A 401 expires the session. A denial, a missing tracked receipt, loss of a
+tracked assignment or inconsistent resource correlation clears private
+feedback and locks actions across the dashboard. Sign out and sign in again
+to recheck access. Logout and identity or token changes cancel in-flight
+reads and discard local state. Cancelling a POST cannot undo dispatch.
+
+### Verify Task 014H with execution disabled
 
 1. Leave lifecycle execution and both reconciliation switches off. Keep
    actual environment files, IAM and the database unchanged.
@@ -97,13 +100,12 @@ never establishes that it is safe to resubmit.
    Start, Stop and Reboot are disabled for every card, including for ADMIN.
    Verify that keyboard navigation reaches Refresh and skips disabled buttons.
 4. Inspect only request paths and methods. Manual and scheduled refresh
-   should issue inventory GETs and no lifecycle POSTs. Sign out and confirm
+   should issue inventory GETs and no lifecycle POSTs. Expect an unresolved
+   GET on entry and status GETs for active operations other than UNKNOWN. Sign out and confirm
    that inventory disappears. Never copy headers or tokens, bypass disabled
    controls or submit a live request to test the switch.
 
-Before any live lifecycle test, obtain separate approval for the
-[capability contract](../../docs/api/README.md#proposed-capability-contract-for-owner-review),
-implement and verify it, review [IAM and resource prerequisites](../../docs/aws/README.md#ec2-lifecycle-prerequisites)
+Before any live lifecycle test, review [IAM and resource prerequisites](../../docs/aws/README.md#ec2-lifecycle-prerequisites)
 and agree on evidence and recovery procedures for both services. Live
 execution needs explicit owner authorization.
 
@@ -184,8 +186,8 @@ following procedure contacts live services and is for the authorized owner.
    cannot establish that profile lookup works.
 6. Open **Overview**. Verify one 200 GET per permitted service. Compare the
    table and all five counts with authorized assignments and current states.
-   Check All environments and any returned environment. Expect **Read only**,
-   no sample rows or alerts and an audit logging placeholder.
+   Check All environments and any returned environment. Expect **Assigned resources**
+   for operators or **Read only** for viewers. Recent activity points to the service cards.
 7. Open **EC2 Instances**. Expect GET `/api/v1/resources/ec2` with 200.
    Compare the displayed instance ID, region and state with the authorized
    resource. Verify the summary matches the displayed cards.

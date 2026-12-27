@@ -4,13 +4,24 @@ InfraPilot is a self-service dashboard for viewing assigned Amazon EC2
 instances and RDS databases without opening the AWS Management Console.
 It refreshes authorized inventory automatically while the page is visible.
 
-**Development checkpoint.** The dashboard remains read-only. The backend
-implements Start, Stop and Reboot, persistent PostgreSQL audit records and
-optional Start/Stop reconciliation. Execution and both observers default to
-off. Enabling execution alone cannot unlock the UI. The backend still needs
-[per-resource action availability and a receipt lookup](docs/api/README.md#proposed-capability-contract-for-owner-review).
-Reloading the page loses local receipts. An accepted request does not prove
-completion, and a running resource cannot establish that a reboot completed.
+**Task 014H.** The dashboard validates [per-resource lifecycle capabilities](docs/api/README.md#lifecycle-capabilities)
+before offering Start or Stop. Execution and both observers default to off,
+so live controls remain disabled. Reboot is blocked in the UI, client and backend.
+Each confirmed intent sends one POST. The dashboard reads
+[actor-owned status and unresolved operations](docs/api/README.md#operation-status-and-recovery)
+from PostgreSQL after sign-in and reload. Acceptance does not prove completion.
+Unknown outcomes stay reserved. Check the [frontend guide](apps/frontend/README.md#lifecycle-controls)
+for tracking limits and safe verification with mocked responses.
+
+**Task 014H passed 504 offline tests** (309 backend and 195 frontend).
+Both applications passed typechecking and builds. The frontend tests use
+mocked responses for enabled Start and Stop, confirmation, cancellation,
+session isolation, status transitions and reload recovery.
+
+Earlier disposable PostgreSQL runs passed 11 integration tests across
+014E (8), 014F.1 (2) and 014G (1). The last run verified restricted
+actor-owned status and recovery with synthetic receipts. These separate
+runs did not exercise live AWS mutations or browser-to-AWS recovery.
 
 **443 tests passed across the recorded runs through Task 014E.** The offline
 suites passed 282 backend and 153 frontend tests. A separate run passed all
@@ -52,10 +63,9 @@ CLI diagnostics remain separate and disabled by default.
 - 014C adds [RDS lifecycle endpoints](docs/api/README.md#rds-lifecycle)
   and [RDS reconciliation](docs/audit/README.md#rds-completion-and-recovery).
   The execution switch now covers both services. Keep both observers off.
-- 014D connects the [frontend lifecycle flow](apps/frontend/README.md#lifecycle-controls)
-  to the six existing POST routes. Confirmation and submission are exercised
-  offline only. Check [disabled behavior](apps/frontend/README.md#verify-task-014d-with-execution-disabled)
-  before considering any further integration.
+- 014D introduced confirmation and submission. 014H exercises enabled Start
+  and Stop with mocked HTTP only. Check [disabled behavior](apps/frontend/README.md#verify-task-014h-with-execution-disabled)
+  without dispatching live requests.
 
 ## Planned MVP
 
@@ -345,8 +355,8 @@ lifecycle requests belong to the authenticated dashboard session.
 Access failures stop polling for the affected service or session. Temporary
 failures back off before pausing. Multiple users or tabs can increase AWS
 discovery calls and throttling. Polling performs no infrastructure changes.
-[Lifecycle controls](apps/frontend/README.md#lifecycle-controls) remain disabled
-pending authenticated per-resource action availability. The dashboard has no
+[Lifecycle controls](apps/frontend/README.md#lifecycle-controls) require fresh
+capabilities after a terminal receipt. The dashboard has no
 live metrics or audit history endpoint.
 See the [refresh details](apps/frontend/README.md#refresh-and-failures)
 and [owner verification steps](apps/frontend/README.md#owner-verification).

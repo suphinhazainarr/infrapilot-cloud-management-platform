@@ -12,7 +12,13 @@ function start() {
 }
 
 for (const target of [ec2, rds]) {
-  test.each(["start", "stop", "reboot"] as const)(target.service + " %s sends one confirmed intent", async action => {
+  test(target.service + " rejects reboot before generating a key", async () => {
+    const generate = vi.spyOn(crypto, "randomUUID");
+    expect(await submitLifecycle(target, "reboot", "access", new AbortController().signal)).toEqual({ problem: "invalid" });
+    expect(generate).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  test.each(["start", "stop"] as const)(target.service + " %s sends one confirmed intent", async action => {
     const { service, id } = target;
     const field = service === "ec2" ? "instanceId" : "dbInstanceIdentifier";
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({

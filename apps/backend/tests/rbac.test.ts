@@ -84,7 +84,7 @@ for (const [name, codes] of Object.entries({ ADMIN: admin, OPERATOR: operator, V
 }
 
 test("catalog matches seeds and resolution unions, deduplicates and sorts explicit grants", () => {
-  assert.deepEqual([...permissionCodes].sort(), [...admin].sort());
+  assert.deepEqual([...permissionCodes].sort(), [...admin, "activity:readown", "activity:readall"].sort());
   assert.deepEqual([...roleNames].sort(), ["ADMIN", "OPERATOR", "VIEWER"]);
   const viewerRow = { ...active, name: "VIEWER", code: "rds:read" };
   const operatorRow = { ...active, name: "OPERATOR", code: "ec2:start" };

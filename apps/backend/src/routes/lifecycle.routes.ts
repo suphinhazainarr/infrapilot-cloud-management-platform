@@ -37,7 +37,7 @@ export function lifecycleRouter<A extends AuditAction>(
   // Parse this single literal contract before the general JSON parser so duplicate
   // confirmation properties cannot collapse into a single true value.
   const body = express.text({ type: "application/json", limit: "100kb" });
-  function register(path: string, action: A) {
+  function register(path: string, action: A, rebootApproved = false) {
     router.post(path, authenticate, profile, requirePermission(requiredPermission[action]), body, async (req, res) => {
       const id = req.params[field];
       const keys = req.headersDistinct["idempotency-key"];
@@ -51,7 +51,9 @@ export function lifecycleRouter<A extends AuditAction>(
       }
       try {
         validateKey(keys[0]);
-        if (!execute) return res.status(503).json({ error: "Lifecycle disabled" });
+        if (!execute || (action === "EC2_REBOOT" && !rebootApproved) || action === "RDS_REBOOT") {
+          return res.status(503).json({ error: "Lifecycle disabled" });
+        }
         const result = await execute(actor, id, keys[0], action);
         if (result.kind === "uncertain") {
           return res.status(503).json({ error: "Outcome uncertain. Do not retry.", requestId: result.requestId });

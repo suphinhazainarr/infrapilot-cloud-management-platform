@@ -11,7 +11,7 @@ import type { Operation } from "../src/modules/audit/audit.types.js";
 import type { AcceptedRds, RdsReconciliationRepository } from "../src/modules/audit/audit.reconciliation.repository.js";
 import { createRdsReconciliation } from "../src/modules/resources/rds.reconciliation.service.js";
 import type { RdsDiscoveryClients } from "../src/integrations/aws/rds/rds.types.js";
-import { account, arn, aws, database, immutable } from "./rds.fixture.js";
+import { account, arn, aws, database, immutable, outpost, regionalGroup } from "./rds.fixture.js";
 
 const env = { ...aws, AWS_RDS_RECONCILIATION_ENABLED: "true" };
 
@@ -69,6 +69,22 @@ test("RDS observation requires explicit configuration and a bounded RDS-specific
 });
 
 for (const action of ["RDS_START", "RDS_STOP"] as const) {
+  test(action + " requires safe placement evidence before recording completion", async () => {
+    const { f, create } = fixture(action);
+    f.db.DBInstanceStatus = action === "RDS_START" ? "available" : "stopped";
+    const observer = create()!;
+    for (const value of [outpost, { Arn: " " }]) {
+      f.db.DBSubnetGroup = { Subnets: [{ SubnetOutpost: {} }, { SubnetOutpost: value }] };
+      await observer.run();
+      assert.equal(f.status, "ACCEPTED");
+      assert.equal(f.observed, undefined);
+    }
+    f.db.DBSubnetGroup = regionalGroup();
+    await observer.run();
+    assert.equal(f.status, "SUCCEEDED");
+    assert.equal(f.observed, f.db.DBInstanceStatus);
+  });
+
   test(action + " resumes after restart and follows the immutable ID across a rename", async () => {
     const { f, create, row } = fixture(action);
     row.ageMs = 20 * 60_000;

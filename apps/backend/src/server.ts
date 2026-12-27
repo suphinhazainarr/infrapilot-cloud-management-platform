@@ -1,3 +1,6 @@
+import { createActivityService } from "./modules/activity/activity.service.js";
+import { createActivityRepository } from "./modules/activity/activity.repository.js";
+import { createOperationLookup } from "./modules/audit/operation.lookup.js";
 import { createReconciliationRepository, createRdsReconciliationRepository } from "./modules/audit/audit.reconciliation.repository.js";
 import { createRdsReconciliation } from "./modules/resources/rds.reconciliation.service.js";
 import { createRdsLifecycleService } from "./modules/resources/rds.lifecycle.service.js";
@@ -6,6 +9,7 @@ import { createAuditRepository } from "./modules/audit/audit.repository.js";
 import { createEc2LifecycleService } from "./modules/resources/ec2.lifecycle.service.js";
 import { createAssignmentLookup } from "./modules/resources/resource.repository.js";
 import { createResourceService } from "./modules/resources/resource.service.js";
+import { createCapabilities } from "./modules/resources/resource.capabilities.js";
 import { createServer } from "node:http";
 import { readEnv } from "./config/env.js";
 import { createApp } from "./app.js";
@@ -21,13 +25,22 @@ try {
 }
 
 const database = createDatabase(env.database);
-const resources = createResourceService(env.aws, createAssignmentLookup(database.getClient, env.aws));
 const audit = createAuditRepository(database.getClient);
-const lifecycle = createEc2LifecycleService(env, audit);
-const rds = createRdsLifecycleService(env, audit);
 const rdsObserver = createRdsReconciliation(env, createRdsReconciliationRepository(database.getClient));
-const reconciliation = createEc2Reconciliation(env, createReconciliationRepository(database.getClient));
-const server = createServer(createApp(env.auth, createUserLookup(database.getClient), resources, lifecycle, rds));
+const reconciliation = createEc2Reconciliation(env, createReconciliationRepository(database.getClient, env.ec2RebootApproved));
+// Construction is required for readiness. It does not establish continuing worker health.
+const readiness = {
+  ...env,
+  reconciliationEnabled: env.reconciliationEnabled && !!reconciliation,
+  rdsReconciliationEnabled: env.rdsReconciliationEnabled && !!rdsObserver,
+};
+const resources = createResourceService(env.aws, createAssignmentLookup(database.getClient, env.aws),
+  undefined, createCapabilities(readiness, database.getClient));
+const lifecycle = createEc2LifecycleService(readiness, audit);
+const rds = createRdsLifecycleService(readiness, audit);
+const server = createServer(createApp(env.auth, createUserLookup(database.getClient), resources, lifecycle, rds,
+  createOperationLookup(database.getClient, process.env),
+  createActivityService(createActivityRepository(database.getClient), process.env)));
 
 server.on("error", (error: NodeJS.ErrnoException) => {
   console.error(`InfraPilot API server error on ${env.host}:${env.port}: ${error.code ?? error.message}`);

@@ -54,7 +54,7 @@ test("the mutation SDK configuration makes one attempt even on a retryable trans
 
 type Mutation = StartInstancesCommand | StopInstancesCommand | RebootInstancesCommand;
 
-async function fixture(t: TestContext, active = true) {
+async function fixture(t: TestContext, active = true, reconcile = true, rebootApproved = false) {
   t.mock.method(SimpleFetcher.prototype, "fetch", async () => keySet(first.jwk));
   t.mock.method(console, "info", () => {});
   const providerId = randomUUID();
@@ -68,8 +68,9 @@ async function fixture(t: TestContext, active = true) {
   const descriptions: DescribeInstancesCommand[] = [];
   const attributes: DescribeInstanceAttributeCommand[] = [];
   const $metadata = { httpStatusCode: 200, requestId: providerId, attempts: 1 };
-  const options = readEnv({ ...enabled, AWS_LIFECYCLE_ENABLED: String(active) });
-  const service = createEc2LifecycleService(options, repo, async () => {
+  const options = readEnv({ ...enabled, AWS_LIFECYCLE_ENABLED: String(active),
+    AWS_EC2_RECONCILIATION_ENABLED: String(reconcile), AWS_RDS_RECONCILIATION_ENABLED: "true" });
+  const service = createEc2LifecycleService({ ...options, ec2RebootApproved: rebootApproved }, repo, async () => {
     state.factories++;
     return {
       destroy() { state.destroyed++; },
@@ -160,7 +161,8 @@ test("disabled, viewer, missing permission and unassigned ADMIN fail before AWS"
 
 for (const action of ["start", "stop", "reboot"]) {
   test(action + " claims, rechecks and sends only a single instance ID, then replays without AWS", async t => {
-    const { post, instance, state, events, descriptions, mutations, attributes, providerId } = await fixture(t);
+    const { post, instance, state, events, descriptions, mutations, attributes, providerId } =
+      await fixture(t, true, true, action === "reboot");
     instance.State = action === "start" ? stopped : running;
     const input = { path: "ec2/" + instanceId + "/" + action, key: randomUUID() };
     const result = await post(202, input);
@@ -229,7 +231,7 @@ test("state, storage, management and stop protection must be explicitly eligible
   instance.Tags!.pop();
   const path = "ec2/" + instanceId + "/stop";
   await post(409, { path });
-  await post(409, { path: "ec2/" + instanceId + "/reboot" });
+  await post(503, { path: "ec2/" + instanceId + "/reboot" });
   instance.State = running;
   instance.RootDeviceType = "instance-store";
   await post(409, { path });
@@ -311,15 +313,54 @@ test("new stop protection after the claim prevents StopInstances", async t => {
   assert.equal(mutations.length, 0);
 });
 
-test("an interrupted reboot is never repeated even if the instance is still running", async t => {
-  const { state, post, instance, mutations } = await fixture(t);
+test("Reboot remains disabled after authentication and permission checks", async t => {
+  assert.equal(readEnv({ ...enabled, AWS_EC2_REBOOT_ENABLED: "true" }).ec2RebootApproved, false);
+  const { state, post, mutations } = await fixture(t);
+  const input = { path: "ec2/" + instanceId + "/reboot" };
+  await post(401, { ...input, jwt: "" });
+  assert.deepEqual(await post(503, input), { error: "Lifecycle disabled" });
+  state.permissions = [];
+  await post(403, input);
+  assert.equal(state.keys.size, 0);
+  assert.equal(state.factories, 0);
+  assert.equal(mutations.length, 0);
+});
+
+test("reboot requires current assignment, confirmation and a running target throughout", async t => {
+  const { post, state, instance, mutations } = await fixture(t, true, true, true);
+  const path = "ec2/" + instanceId + "/reboot";
+  await post(400, { path, body: '{"confirmed":false}' });
+  state.assigned = false;
+  await post(404, { path });
+  state.assigned = true;
+  await post(409, { path });
+  instance.State = running;
+  state.change = () => { state.assigned = false; };
+  await post(404, { path });
+  assert.equal([...state.keys.values()][0].status, "FAILED");
+  assert.equal(mutations.length, 0);
+});
+
+test("an ambiguous reboot blocks another intent without resending", async t => {
+  const { post, state, instance, mutations } = await fixture(t, true, true, true);
   instance.State = running;
   state.response = "timeout";
   const input = { path: "ec2/" + instanceId + "/reboot", key: randomUUID() };
   assert.equal((await post(503, input)).status, "UNKNOWN");
   assert.equal((await post(200, input)).status, "UNKNOWN");
+  await post(409, { path: "ec2/" + instanceId + "/stop" });
   assert.equal(mutations.length, 1);
 });
+
+for (const action of ["start", "stop"]) {
+  test(action + " requires this provider's observer even when the other is enabled", async t => {
+    const { state, post, mutations } = await fixture(t, true, false);
+    assert.deepEqual(await post(503, { path: "ec2/" + instanceId + "/" + action }), { error: "Lifecycle disabled" });
+    assert.equal(state.keys.size, 0);
+    assert.equal(state.factories, 0);
+    assert.equal(mutations.length, 0);
+  });
+}
 
 test("definitive provider rejection is FAILED and a terminal replay does not dispatch", async t => {
   const { post, state, mutations } = await fixture(t);

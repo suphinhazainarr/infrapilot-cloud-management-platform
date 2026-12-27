@@ -12,12 +12,12 @@ import type { RdsLifecycleClients } from "../src/integrations/aws/rds/rds.lifecy
 import { createRdsLifecycleService } from "../src/modules/resources/rds.lifecycle.service.js";
 import { env, first, keySet, token } from "./auth.fixture.js";
 import { httpFixture, mockAudit } from "./lifecycle.fixture.js";
-import { account, arn, aws, database, identifier, immutable } from "./rds.fixture.js";
+import { account, arn, aws, database, identifier, immutable, outpost, regionalGroup } from "./rds.fixture.js";
 
 const path = "rds/" + identifier;
 type Mutation = StartDBInstanceCommand | StopDBInstanceCommand | RebootDBInstanceCommand;
 
-async function fixture(t: TestContext, active = true) {
+async function fixture(t: TestContext, active = true, reconcile = true) {
   t.mock.method(SimpleFetcher.prototype, "fetch", async () => keySet(first.jwk));
   t.mock.method(console, "info", () => {});
   const mock = mockAudit("RDS", immutable, account, ["rds:start", "rds:stop", "rds:reboot"]);
@@ -27,7 +27,8 @@ async function fixture(t: TestContext, active = true) {
   const descriptions: DescribeDBInstancesCommand[] = [];
   const providerId = randomUUID();
   const $metadata = { httpStatusCode: 200, requestId: providerId, attempts: 1 };
-  const options = readEnv({ ...env, ...aws, AWS_LIFECYCLE_ENABLED: String(active) });
+  const options = readEnv({ ...env, ...aws, AWS_LIFECYCLE_ENABLED: String(active),
+    AWS_RDS_RECONCILIATION_ENABLED: String(reconcile), AWS_EC2_RECONCILIATION_ENABLED: "true" });
   const service = createRdsLifecycleService(options, repo, async () => {
     state.factories++;
     return {
@@ -139,7 +140,7 @@ test("disabled, viewer, missing permission and unassigned ADMIN denied before mu
 });
 
 
-for (const action of ["start", "stop", "reboot"]) {
+for (const action of ["start", "stop"]) {
   test(action + " sends only the verified name once and reauthorizes the replay", async t => {
     const { post, db, state, descriptions, events, mutations, providerId } = await fixture(t);
     db.DBInstanceStatus = action === "start" ? "stopped" : "available";
@@ -204,7 +205,7 @@ test("only standalone Single-AZ PostgreSQL in the exact source state qualifies",
   }
   for (const status of ["starting", "stopping", "rebooting", "creating", "modifying", "backing-up", undefined]) {
     db.DBInstanceStatus = status;
-    for (const action of ["start", "stop", "reboot"]) await post(409, { path: path + "/" + action });
+    for (const action of ["start", "stop"]) await post(409, { path: path + "/" + action });
   }
   assert.equal(state.keys.size + mutations.length, 0);
 });
@@ -235,6 +236,46 @@ for (const revoked of ["assignment", "replacement", "rename", "role", "profile",
     assert.equal(mutations.length, 0);
   });
 }
+
+test("four empty Outpost objects pass both Stop preflights with one mocked dispatch", async t => {
+  const { post, db, descriptions, mutations } = await fixture(t);
+  db.DBInstanceStatus = "available";
+  db.DBSubnetGroup = regionalGroup();
+  await post(202, { path: path + "/stop" });
+  assert.equal(descriptions.length, 2);
+  assert.equal(mutations.length, 1);
+  assert.ok(mutations[0] instanceof StopDBInstanceCommand);
+});
+
+test("Outpost placement discovered after claim blocks dispatch", async t => {
+  const { post, db, state, mutations } = await fixture(t);
+  const group = regionalGroup();
+  db.DBSubnetGroup = group;
+  state.change = () => { group.Subnets[2].SubnetOutpost = outpost; };
+  const key = randomUUID();
+  await post(404, { key });
+  assert.equal(state.keys.get(key)?.status, "FAILED");
+  assert.equal(mutations.length, 0);
+});
+
+test("regional placeholders cannot override malformed or nonregional placement", async t => {
+  const { post, db, state, mutations } = await fixture(t);
+  db.DBSubnetGroup = regionalGroup();
+  for (const zone of [undefined, ["us-west-2a"], "us-west-2-lax-1a", "us-east-1a"]) {
+    Object.assign(db, { AvailabilityZone: zone });
+    await post(404);
+  }
+  assert.equal(state.keys.size, 0);
+  assert.equal(mutations.length, 0);
+});
+
+test("malformed Outpost ARN prevents even the initial reservation", async t => {
+  const { post, db, state, mutations } = await fixture(t);
+  db.DBSubnetGroup = { Subnets: [{ SubnetOutpost: { Arn: "" } }] };
+  await post(404);
+  assert.equal(state.keys.size, 0);
+  assert.equal(mutations.length, 0);
+});
 
 test("insert and claim failures prevent dispatch", async t => {
   const { post, state, mutations } = await fixture(t);
@@ -273,15 +314,27 @@ for (const sameKey of [true, false]) {
   });
 }
 
-test("an interrupted reboot is never repeated even if the database is still available", async t => {
-  const { state, post, db, mutations } = await fixture(t);
-  db.DBInstanceStatus = "available";
-  state.response = "timeout";
-  const input = { path: path + "/reboot", key: randomUUID() };
-  assert.equal((await post(503, input)).status, "UNKNOWN");
-  assert.equal((await post(200, input)).status, "UNKNOWN");
-  assert.equal(mutations.length, 1);
+test("Reboot remains disabled after authentication and permission checks", async t => {
+  const { state, post, mutations } = await fixture(t);
+  const input = { path: path + "/reboot" };
+  await post(401, { ...input, jwt: "" });
+  assert.deepEqual(await post(503, input), { error: "Lifecycle disabled" });
+  state.permissions = [];
+  await post(403, input);
+  assert.equal(state.keys.size, 0);
+  assert.equal(state.factories, 0);
+  assert.equal(mutations.length, 0);
 });
+
+for (const action of ["start", "stop"]) {
+  test(action + " requires this provider's observer even when the other is enabled", async t => {
+    const { state, post, mutations } = await fixture(t, true, false);
+    assert.deepEqual(await post(503, { path: path + "/" + action }), { error: "Lifecycle disabled" });
+    assert.equal(state.keys.size, 0);
+    assert.equal(state.factories, 0);
+    assert.equal(mutations.length, 0);
+  });
+}
 
 test("definitive provider rejection is FAILED and a terminal replay does not dispatch", async t => {
   const { post, state, mutations } = await fixture(t);

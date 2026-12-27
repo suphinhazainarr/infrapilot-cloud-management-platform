@@ -135,8 +135,7 @@ or actor fields, missing confirmation and false confirmation.
 
 Confirmation expresses intent. The server independently checks permission,
 assignment, scope, state and protection. The [frontend controls](../../apps/frontend/README.md#lifecycle-controls)
-remain disabled until the backend supplies authenticated per-resource action
-availability. The offline confirmation flow sends one request per confirmed
+require an exact Start or Stop capability. The confirmation flow sends one request per confirmed
 intent. Never schedule retries from inventory polling.
 
 ```mermaid
@@ -186,8 +185,7 @@ A successfully recorded ambiguous response also includes instanceId, action
 and status UNKNOWN. A disconnect or missing response proves nothing about
 execution. Stop, retain the key and correlation ID privately, and request
 controlled review. Do not retry automatically or submit a different key.
-Only an authorized same-key replay can retrieve an existing receipt through
-these routes. No public audit lookup is provided.
+Use the [read-only operation endpoints](#operation-status-and-recovery) to check persisted outcomes.
 
 ### Completion after HTTP 202
 
@@ -196,10 +194,7 @@ checks persisted accepted Start and Stop requests every 15 seconds in small
 batches. SUCCEEDED means running after Start or stopped after Stop was
 observed on the verified target. The reservation then clears. After ten
 minutes without proof, UNKNOWN retains it. Reboot stays ACCEPTED pending
-independent evidence. Only the existing authorized same-key replay can
-return an updated receipt while execution is enabled. Never resubmit a
-missing or uncertain request as a status check. No new audit, retry or
-unlock API exists.
+independent evidence. Use GET for receipt updates. Never replay POST to poll or release a reservation.
 
 ## RDS lifecycle
 
@@ -245,9 +240,8 @@ See the [reboot limitation](../audit/README.md#rds-completion-and-recovery).
 
 ## Task 014D client contract
 
-The [client](../../apps/frontend/src/lib/api/lifecycle.ts) implements the six
-POST routes above. The UI currently has no authenticated evidence to enable
-any of them. Tests exercise confirmation with a test-only capability spy.
+As of Task 014H, the [client](../../apps/frontend/src/lib/api/lifecycle.ts) permits only
+Start and Stop. Tests exercise confirmation with mocked inventory and recovery responses.
 No request is made to discover availability by attempting a mutation.
 
 The client accepts a receipt only for the submitted service, identifier and
@@ -255,7 +249,7 @@ action, with a UUIDv4 request ID and an allowed status for the HTTP code.
 The request ID comes from the audit record. It differs from the client's
 idempotency key and the private AWS request ID. A 200 may carry any of
 `REQUESTED`, `IN_PROGRESS`, `ACCEPTED`, `SUCCEEDED`, `FAILED` or `UNKNOWN`.
-A 202 must carry `ACCEPTED`. No status lookup or POST replay runs in the UI.
+A 202 must carry `ACCEPTED`. The UI checks status with GET and never replays a POST.
 
 The following are the recognized error bodies. Only the mapped guidance
 and a validated correlation ID, when present, reach the user.
@@ -275,41 +269,98 @@ Unexpected status/body combinations, mismatched receipts, invalid JSON and
 transport interruptions leave the outcome unverified. The browser never
 renders raw error text or assumes the provider rejected such a request.
 
-### Proposed capability contract for owner review
+### Lifecycle capabilities
 
-**Proposal only. No API changes in 014D.** Add one field to each authorized
-row of the existing authenticated, no-store `GET /api/v1/resources/ec2` and
-`GET /api/v1/resources/rds` responses. This example shows the additional
-field for a running instance with only one verified action available.
+Task 014F adds a required field to each assigned resource on the authenticated,
+no-store EC2 and RDS inventory GETs. Existing fields remain unchanged.
+An eligible running EC2 instance or available RDS database can return
 
 ```json
-{"lifecycleActions":["stop"]}
+{"lifecycle":{"enabled":true,"allowedActions":["stop"],"busy":false}}
 ```
 
-Use a unique array of lowercase `"start" | "stop" | "reboot"` values.
-An empty array means no action is available. Omitted, malformed or stale
-data grants nothing. The server computes this list per caller and assigned
-resource using execution availability, current role and grants, development
-scope, target eligibility and absence of unresolved reservations across
-actors. Suppress actions with incomplete evidence. Do not disclose other
-actors, reservations, credentials, account IDs or switches. Keep inventory
-readable when capability checks are unavailable. Repeat all checks on POST.
+- `enabled` means this snapshot offers at least one action to this caller.
+  It does not reveal a global execution switch. The only possible lists
+  are `[]`, `["start"]` and `["stop"]`. Only stopped targets qualify for Start.
+- `busy: true` means an unresolved audit reservation exists. False means
+  the assignment and audit query found none. Null means unknown, including
+  a failed lookup or missing assignment on recheck. Busy or unknown always
+  returns `enabled: false` and an empty list. An idle resource may still
+  be disabled by permissions, configuration, state or incomplete safety evidence.
+- The [evaluator](../../apps/backend/src/modules/resources/resource.capabilities.ts)
+  runs after filtering. One SQL query covers up to 500 unique rows. Larger
+  or ambiguous collections return unknown capabilities. Eligible candidates
+  share pinned read-only clients, up to three concurrent inspections per GET
+  and a six-second deadline. Each inspection can add STS and Describe calls,
+  including stop protection for EC2 Stop. Review polling and throttling costs
+  before enabling execution. Failed inspections withhold actions.
+- Clients must reject missing, stale or inconsistent evidence. The frontend
+  also requires complete recovery and fresh inventory. Confirm every intent.
+  Never use a snapshot as a grant. POST rechecks identity, permissions,
+  assignment, safety, idempotency and concurrency independently.
 
-Inventory alone lacks evidence such as EC2 root device, management and stop
-protection, RDS immutable identity and pending configuration checks, and the
-audit reservation. An execution flag alone cannot supply it. Review the
-extra read cost before attaching these checks to scheduled inventory.
+**Task 014F.1 mutation readiness.** After authentication, application role
+and permission checks and input validation, both Reboot routes return HTTP
+503 with {"error":"Lifecycle disabled"}. Running or available cannot prove a
+restart. Independent evidence and controlled recovery remain outstanding.
+The UI cannot secure direct HTTP calls. Services also reject Reboot before
+AWS or audit creation. Existing records remain available to internal readers.
 
-**Optional receipt lookup, also subject to owner approval.** To show verified
-completion without resubmission, propose `GET /api/v1/operations/:requestId`
-with a UUIDv4 path parameter, Cognito Bearer authentication and no-store.
-Return 200 with the existing receipt shape for the original actor only,
-after rechecking ACTIVE status, current read and action grants and assignment
-to the same immutable registration. Return 400 for invalid syntax, 401 for
-invalid authentication, 403 for inactive or insufficient access, a uniform
-404 for missing, foreign or unassigned receipts and 503 for unavailable
-dependencies. No history, mutation or unlock behavior. An ID-based lookup
-alone cannot restore a lost ID, find another tab's operation or prove a reboot.
+Start and Stop require AWS_LIFECYCLE_ENABLED plus AWS_EC2_RECONCILIATION_ENABLED
+or AWS_RDS_RECONCILIATION_ENABLED for the requested service. The server supplies
+the same readiness to inventory and mutations only when that observer was
+constructed. Missing readiness disables the POST route including replays,
+without creating a reservation. This is an initialization check only.
+A running timer cannot guarantee successful observations or database writes.
+Keep execution off pending IAM, outage, recovery and owner review.
+
+## Operation status and recovery
+
+Both routes require a Cognito Bearer access token, an ACTIVE application
+profile and no query parameters. Responses use Cache-Control no-store.
+GET /api/v1/operations/:requestId accepts a canonical hyphenated UUID.
+Example 200 response with synthetic values
+
+```json
+{"requestId":"42eefa1c-1a9d-40c9-b583-e74dffbf6bf4","resourceType":"RDS","action":"RDS_STOP","status":"ACCEPTED","updatedAt":"2026-12-26T12:01:02.000Z","resourceRef":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+```
+
+GET /api/v1/operations/unresolved returns HTTP 200 with
+`{"operations":[],"truncated":false}` when no authorized pending rows exist.
+Each element has the same six fields as above. The query reads up to 51,
+returns at most 50 ordered by updatedAt descending then requestId descending,
+and sets truncated when more exist. No pagination. Never assume omitted
+resources are idle. Read current inventory capabilities separately.
+
+REQUESTED means persisted, IN_PROGRESS claimed, ACCEPTED acknowledged and
+UNKNOWN uncertain. All four appear in recovery. SUCCEEDED means completion
+evidence recorded and FAILED means definitive failure. Only individual
+lookup returns terminal outcomes. updatedAt is a persisted UTC timestamp.
+No field certifies the current AWS state. Reads cannot dispatch, poll AWS,
+retry, reconcile, change status or release a reservation.
+
+The request ID identifies a single intent. Both inventory routes also return
+resourceRef, a base64url SHA-256 digest over a JSON array of application actor
+UUID, account, region, type and immutable InstanceId or DbiResourceId.
+The reference is pseudonymous and stable across reloads and RDS renames.
+It permits linking records for this actor and is never accepted as a grant.
+Match by type and reference after sign-in. Never match by database name.
+Discard stale responses on session changes. The [frontend tracker](../../apps/frontend/src/lib/operationTracker.ts)
+serializes status reads, backs off on errors and preserves unresolved locks after polling stops.
+It suspends reads while hidden or offline. UNKNOWN ends automatic tracking
+and requires investigation. A failed or truncated recovery disables actions.
+A successful terminal lookup requires a new inventory read before another
+confirmation. A busy indication alone reveals no other actor's receipt.
+
+The actor must own the operation and currently have direct assignment and
+service read permission, including ADMIN. Action permission is unnecessary.
+Database scope uses AWS_EXPECTED_ACCOUNT_ID and AWS_REGION (default us-west-2)
+independently of AWS integration and execution flags. No live tag or state
+checks occur. 400 Invalid request covers bad UUIDs and query parameters,
+401 covers invalid authentication and 403 covers inactive profiles.
+Missing, foreign, out-of-scope or revoked receipts share 404 Operation unavailable.
+Invalid scope configuration or audit query failure yields 503 Operations unavailable.
+Authentication and profile failures retain their existing error contracts.
 
 ## Offline owner verification
 

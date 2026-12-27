@@ -1,26 +1,26 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "react-oidc-context";
 import type { AccessResult } from "@/auth/applicationAccess";
 import { useAuthSession } from "@/auth/useAuthSession";
-import { actions, submitLifecycle, targetOf, validTarget, type Action, type Outcome } from "@/lib/api/lifecycle";
+import { actions, submitLifecycle, targetOf, validTarget, type Action } from "@/lib/api/lifecycle";
 import type { Resource, Service } from "@/lib/api/resources";
-import { verifiedActions } from "@/lib/lifecycleAvailability";
+import { ec2RebootApproved, verifiedActions } from "@/lib/lifecycleAvailability";
+
+import { createTracker, operationKey, type Operation, type RecoveryState } from "@/lib/operationTracker";
+import { terminal } from "@/lib/api/operations";
 
 type Access = Extract<AccessResult, object>;
-type Operation = Outcome & { action: Action; pending?: boolean };
 type Lifecycle = {
   access: Access;
+  recovery: RecoveryState;
+  revoke(): void;
+  checkInventory(service: Service, resources: Resource[]): void;
   operations: ReadonlyMap<string, Operation>;
   submit(item: Resource, action: Action): void;
   revisions: Record<Service, number>;
 };
 
 const Context = createContext<Lifecycle | null>(null);
-
-function resourceKey(item: Resource) {
-  const { service, id } = targetOf(item);
-  return service + "/" + id;
-}
 
 function allowed(item: Resource, access: Access) {
   const target = targetOf(item);
@@ -31,16 +31,9 @@ function allowed(item: Resource, access: Access) {
   const active = target.service === "ec2" ? "running" : "available";
   const capabilities = verifiedActions(item);
   return actions.filter(action => capabilities.includes(action) &&
+    (action !== "reboot" || (target.service === "ec2" && ec2RebootApproved())) &&
     access.permissions.includes(target.service + ":" + action) &&
     state === (action === "start" ? "stopped" : active));
-}
-
-function locked(operation?: Operation) {
-  if (!operation) return false;
-  if (operation.pending) return true;
-  if (operation.status) return !["FAILED", "SUCCEEDED"].includes(operation.status);
-  // No verified terminal outcome. Keep the card read-only for this session.
-  return true;
 }
 
 // RequireAuth unmounts this boundary before a new identity, token or
@@ -48,56 +41,82 @@ function locked(operation?: Operation) {
 export function LifecycleProvider({ access, children }: { access: Access; children: ReactNode }) {
   const { user } = useAuth();
   const session = useAuthSession();
-  const current = useRef(new Map<string, Operation>());
   const [operations, publish] = useState<ReadonlyMap<string, Operation>>(new Map());
+  const [recovery, setRecovery] = useState<RecoveryState>("checking");
   const [revisions, setRevisions] = useState({ ec2: 0, rds: 0 });
   const scope = useRef<AbortController | null>(null);
+  const tracker = useRef<ReturnType<typeof createTracker> | null>(null);
+  const expire = session?.expire;
+  const revoke = useCallback(() => {
+    scope.current?.abort();
+    publish(new Map());
+    setRecovery("revoked");
+  }, []);
+  const checkInventory = useCallback((service: Service, resources: Resource[]) => {
+    tracker.current?.checkInventory(service, resources);
+  }, []);
 
   useLayoutEffect(() => {
+    if (!user || !expire) return;
     const controller = new AbortController();
     scope.current = controller;
+    tracker.current = createTracker({
+      token: user.access_token, permissions: access.permissions, signal: controller.signal,
+      expired: () => user.expired !== false, expire, revoke,
+      refresh: service => setRevisions(prev => ({ ...prev, [service]: prev[service] + 1 })),
+      publish: (next, state) => { publish(next); setRecovery(state); },
+    });
     return () => {
       controller.abort();
-      current.current.clear();
+      tracker.current = null;
       scope.current = null;
     };
-  }, []);
+  }, [user, access, expire, revoke]);
 
   async function submit(item: Resource, action: Action) {
     const signal = scope.current?.signal;
-    const key = resourceKey(item);
-    if (!signal || signal.aborted || session?.status !== "authenticated" ||
-        locked(current.current.get(key)) || !allowed(item, access).includes(action)) return;
+    const owner = tracker.current;
+    if (!signal || signal.aborted || !owner || session?.status !== "authenticated" ||
+        !item.resourceRef || !allowed(item, access).includes(action)) return;
     if (user?.expired !== false || !user.access_token) return session.expire();
-
-    // Reserve synchronously before the first await, including rapid keyboard events.
-    current.current.set(key, { action, pending: true });
-    publish(new Map(current.current));
     const target = targetOf(item);
+    if (!owner.reserve(operationKey(target.service, item.resourceRef), action)) return;
     const result = await submitLifecycle(target, action, user.access_token, signal);
-    if (signal.aborted) return;
-    if (user.expired !== false || result.problem === "expired") return session.expire();
-    current.current.set(key, { action, ...result });
-    publish(new Map(current.current));
-    if (result.status === "ACCEPTED" || result.status === "SUCCEEDED") {
-      setRevisions(prev => ({ ...prev, [target.service]: prev[target.service] + 1 }));
-    }
+    owner.finish(target.service, item.resourceRef, { action, ...result });
   }
 
-  return <Context.Provider value={{ access, operations, submit, revisions }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ access, operations, submit, revisions, recovery, revoke, checkInventory }}>
+    {children}
+  </Context.Provider>;
 }
 
-export function useLifecycle(item: Resource) {
+export function useLifecycle(item: Resource, fresh: boolean) {
   const context = useContext(Context);
-  const operation = context?.operations.get(resourceKey(item));
+  const key = operationKey(targetOf(item).service, item.resourceRef ?? "");
+  const operation = context?.operations.get(key);
+  const ready = fresh && context?.recovery === "ready" && (!operation || terminal(operation.status));
+  const available = ready ? allowed(item, context.access) : [];
   return {
-    operation,
+    operation, available, recovery: context?.recovery,
     permitted: !!context?.access.operator,
-    available: context && !locked(operation) ? allowed(item, context.access) : [],
-    confirm: (action: Action) => context?.submit(item, action),
+    confirm: (action: Action) => {
+      if (available.includes(action)) context?.submit(item, action);
+    },
   };
 }
 
-export function useInventoryRevision(service: Service) {
-  return useContext(Context)?.revisions[service] ?? 0;
+export function useInventoryLifecycle(service: Service) {
+  const context = useContext(Context);
+  return { revision: context?.revisions[service] ?? 0, revoke: context?.revoke, checkInventory: context?.checkInventory };
+}
+
+export function useOperator() {
+  return useContext(Context)?.access.operator;
+}
+
+// Only operation events change these revisions. Inventory polling does not.
+export function useActivityRevision() {
+  const context = useContext(Context);
+  if (context?.recovery === "revoked") return null;
+  return (context?.revisions.ec2 ?? 0) + (context?.revisions.rds ?? 0);
 }

@@ -20,16 +20,18 @@ type Input = {
 };
 
 export function createEc2LifecycleService(
-  env: Pick<ReturnType<typeof readEnv>, "aws" | "lifecycleEnabled" | "nodeEnv">,
+  env: Pick<ReturnType<typeof readEnv>, "aws" | "lifecycleEnabled" | "nodeEnv" | "reconciliationEnabled" | "ec2RebootApproved">,
   repository: AuditRepository,
   createClients: (config: EnabledAwsConfig) => Promise<LifecycleClients> = createLifecycleClients,
 ) {
   const config = env.aws;
-  if (env.lifecycleEnabled !== true || env.nodeEnv !== "development" || !config.enabled ||
+  if (env.lifecycleEnabled !== true || env.reconciliationEnabled !== true || env.nodeEnv !== "development" || !config.enabled ||
       !validScope(config) || config.profile !== "infrapilot-dev") return undefined;
   const audit = createAuditService(config, repository);
 
-  return async function execute({ actor, instanceId, action, key, confirmed }: Input): Promise<Result> {
+  const rebootApproved = env.ec2RebootApproved === true;
+  const execute = async ({ actor, instanceId, action, key, confirmed }: Input): Promise<Result> => {
+    if (action === "EC2_REBOOT" && !rebootApproved) throw new AuditError("INVALID_CONTEXT");
     if (confirmed !== true) throw new AuditError("INVALID_CONTEXT");
     const replay = await audit.checkEc2Request(actor, action, instanceId, key);
     if (replay) return { kind: "replay", operation: replay };
@@ -45,6 +47,7 @@ export function createEc2LifecycleService(
       clients.destroy();
     }
   };
+  return Object.assign(execute, { rebootApproved });
 }
 
 export type Ec2LifecycleService = ReturnType<typeof createEc2LifecycleService>;

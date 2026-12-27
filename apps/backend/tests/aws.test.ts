@@ -25,7 +25,7 @@ const identity = {
 test("AWS is disabled by default and never creates clients while disabled", async () => {
   assert.deepEqual(readEnv({}), {
     port: 4000, host: "127.0.0.1", nodeEnv: "development", aws: { enabled: false }, lifecycleEnabled: false, reconciliationEnabled: false,
-    rdsReconciliationEnabled: false, rdsObservationMs: 5_400_000, auth: null,
+    ec2RebootApproved: false, rdsReconciliationEnabled: false, rdsObservationMs: 5_400_000, auth: null,
     database: null,
   });
   const lines: string[] = [];

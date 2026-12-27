@@ -1,4 +1,11 @@
+import type { Action } from "./lifecycle";
+import { ec2RebootApproved } from "../lifecycleAvailability";
+
 export type Service = "ec2" | "rds";
+
+export function validRef(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+}
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
@@ -27,9 +34,25 @@ function flag(value: unknown) {
   return value;
 }
 
-function parseResource(service: Service, value: unknown) {
+type Capability = { enabled: boolean; busy: boolean | null; allowedActions: Action[] };
+
+function capability(service: Service, value: unknown): Capability | null {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 3) return null;
+  const { enabled, busy, allowedActions } = record(value);
+  if (typeof enabled !== "boolean" || (busy !== null && typeof busy !== "boolean") ||
+      !Array.isArray(allowedActions) || new Set(allowedActions).size !== allowedActions.length ||
+      (allowedActions.includes("start") && allowedActions.length !== 1) ||
+      !allowedActions.every(action => action === "start" || action === "stop" ||
+        (ec2RebootApproved() && service === "ec2" && action === "reboot"))) return null;
+  return { enabled, busy, allowedActions };
+}
+
+function parseResource(service: Service, value: unknown, expiresAt: number) {
   const row = record(value);
   const common = {
+    resourceRef: validRef(row.resourceRef) ? row.resourceRef : null,
+    lifecycle: expiresAt > Date.now() ? capability(service, row.lifecycle) : null,
+    expiresAt,
     region: text(row.region), environment: text(row.environment), availabilityZone: optional(row.availabilityZone),
   };
   if (service === "ec2") {
@@ -80,7 +103,15 @@ export async function fetchResources(service: Service, token: string, signal: Ab
     request.throwIfAborted();
     if (!Array.isArray(body.resources) || body.count !== body.resources.length) throw new Error();
     const fetchedAt = body.fetchedAt === null && !body.count ? null : timestamp(body.fetchedAt);
-    return { status: "success", resources: body.resources.map(row => parseResource(service, row)), fetchedAt };
+    // Discovery timestamps precede capability inspection. Allow one request deadline
+    // for processing and clock skew. Older snapshots remain useful for display.
+    const observed = fetchedAt ? Date.parse(fetchedAt) : 0;
+    const expiresAt = observed > Date.now() + 60_000 ? 0 : Math.min(observed, Date.now()) + 60_000;
+    const resources = body.resources.map(row => parseResource(service, row, expiresAt));
+    const ids = resources.map(row => "instanceId" in row ? row.instanceId : row.dbInstanceIdentifier);
+    const refs = resources.map(row => row.resourceRef).filter(validRef);
+    if (new Set(ids).size !== ids.length || new Set(refs).size !== refs.length) throw new Error();
+    return { status: "success", resources, fetchedAt };
   } catch {
     return { status: "failed" };
   }

@@ -1,3 +1,7 @@
+import { createActivityRouter } from "./routes/activity.routes.js";
+import type { ActivityService } from "./modules/activity/activity.service.js";
+import { createOperationsRouter } from "./routes/operations.routes.js";
+import type { OperationLookup } from "./modules/audit/operation.lookup.js";
 import { createRdsLifecycleRouter } from "./routes/rds.lifecycle.routes.js";
 import type { RdsLifecycleService } from "./modules/resources/rds.lifecycle.service.js";
 import { createEc2LifecycleRouter } from "./routes/ec2.lifecycle.routes.js";
@@ -15,12 +19,15 @@ import { healthRouter } from "./routes/health.routes.js";
 
 export function createApp(auth: AuthConfig | null, lookup: UserLookup = async () => {
   throw new UserStoreUnavailable();
-}, resources?: ReturnType<typeof createResourceService>, lifecycle?: Ec2LifecycleService, rds?: RdsLifecycleService) {
+}, resources?: ReturnType<typeof createResourceService>, lifecycle?: Ec2LifecycleService, rds?: RdsLifecycleService,
+operations?: OperationLookup, activity?: ActivityService) {
   const app = express();
   const authenticate = requireAuth(auth);
 
   app.disable("x-powered-by");
   app.use(helmet());
+  app.use("/api/v1/activity", createActivityRouter(authenticate, lookup, activity));
+  app.use("/api/v1/operations", createOperationsRouter(authenticate, lookup, operations));
   app.use("/api/v1/resources", (_req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();

@@ -1,5 +1,8 @@
 # Local AWS diagnostics
 
+See the [014I readiness review and 014J runbook](readiness.md) before any
+live check. Obtain separate approval for reads and for each mutation.
+
 The owner can run three read-only commands with the AWS SDK for JavaScript v3.
 All require local development mode and an explicit opt-in. Each verifies
 the caller with STS. The [resource APIs](../api/README.md) reuse these discovery services. The [inventory pages](../../apps/frontend/README.md)
@@ -29,7 +32,7 @@ The public health endpoint checks Express alone.
   separately authenticate each application user and authorize each read and
   operation on each specific resource before returning any real data.
   [Frontend sign-in](../auth/README.md) grants no AWS permission. Backend
-  token verification and resource authorization are still pending.
+  token verification, service permissions and direct assignments apply independently.
 
 ## Owner setup on Windows
 
@@ -257,6 +260,9 @@ Vite variables, HTTP responses or application storage.
 
 ## EC2 lifecycle prerequisites
 
+See [backend readiness](../api/README.md#lifecycle-capabilities). Reboot SDK
+details below document future behavior only. Leave reboot permissions denied.
+
 Keep `AWS_LIFECYCLE_ENABLED=false`. The backend accepts only literal true or
 false. True requires enabled AWS integration, development mode, loopback
 binding, the infrapilot-dev SSO profile, verified account and us-west-2.
@@ -266,7 +272,7 @@ IAM edits, RDS mutations or live validation are part of Task 014B.
 
 Before any separately approved rollout, review the effective least-privilege
 policy, account, resource ARNs, region and tag conditions. Include only
-ec2:StartInstances, ec2:StopInstances and ec2:RebootInstances for approved
+the approved ec2:StartInstances or ec2:StopInstances permission for exact
 targets and actions. Restrict ec2:DescribeInstances and ec2:DescribeInstanceAttribute
 as supported. No tagging, protection changes, termination or unrelated
 mutation authority is needed. Keep the existing discovery policy separate.
@@ -346,7 +352,8 @@ Keep `AWS_LIFECYCLE_ENABLED=false` and `AWS_RDS_RECONCILIATION_ENABLED=false`.
 Only exact lowercase true or false values are accepted. Both switches require
 AWS integration, local development, loopback binding, infrapilot-dev temporary
 SSO credentials, expected account and us-west-2. Enabling the shared execution
-switch now enables **both** EC2 and RDS routes subject to authorization.
+switch requires an initialized matching observer for Start and Stop.
+Both Reboot routes remain blocked under every configuration.
 Neither observer enables execution. The RDS observer can operate by itself.
 
 [DescribeDBInstances](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_DescribeDBInstances.html)
@@ -355,6 +362,24 @@ during reconciliation. Both paths verify STS, the exact immutable identity
 or requested name, a matching account/region/name ARN, standard regional
 zone and unique ManagedBy=InfraPilot and Environment=Development tags.
 Missing, competing or inconsistent scope information fails closed.
+
+### RDS subnet placement (014I.2A)
+
+AWS documents [SubnetOutpost](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_Subnet.html)
+as optional. The [Outpost](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_Outpost.html)
+structure has one documented field, an optional ARN. AWS does not guarantee
+that an empty object proves regional placement. Gate A observed four empty
+objects. InfraPilot treats an omitted field or a plain empty object as no
+Outpost indicator, subject to the independent regional AZ and eligibility
+checks. The AZ must be a string matching a standard us-west-2 zone.
+
+The [shared target lookup](../../apps/backend/src/integrations/aws/rds/rds.service.ts)
+checks every supplied subnet for capability evaluation, both preflight
+reads and immutable-ID observation. Any populated Outpost object, including
+an invalid ARN or unknown field, blocks the target. Nulls, non-object markers
+and malformed subnet containers also block it. An omitted optional
+[subnet group or subnet list](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_DBSubnetGroup.html)
+retains the prior behavior. A supplied list must be nonempty.
 
 The MVP supports standalone Single-AZ PostgreSQL only. MultiAZ must be
 explicitly false. Exclude clusters, Aurora, RDS Custom, replica sources
@@ -394,7 +419,7 @@ can take minutes or hours.
 interrupts database service and can apply pending parameter changes.
 
 Before separately approved live testing, review effective rds:DescribeDBInstances,
-rds:StartDBInstance, rds:StopDBInstance and rds:RebootDBInstance access,
+the approved rds:StartDBInstance or rds:StopDBInstance permission,
 resource ARNs, tag conditions and explicit negative cases. Restrict renames,
 replacement and competing automation independently. Verify both providers'
 IAM exposure, the database grants, outage window, costs, SSO session lifetime

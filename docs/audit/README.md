@@ -5,11 +5,44 @@ The [Prisma model](../../apps/backend/prisma/schema.prisma) and
 [complete migration](../../apps/backend/prisma/migrations/20261226010000_create_audit_operations/migration.sql)
 define one mutable summary per logical request. Task 013B adds an
 internal service and [column grants](../../apps/backend/prisma/migrations/20261226020000_grant_audit_operations/migration.sql).
-The dashboard stays read-only. EC2 and RDS share the execution switch.
+Task 014H reads actor-owned receipts and gates Start and Stop on fresh
+capabilities. EC2 and RDS share the execution switch, disabled by default.
 Each service has its own opt-in Start and Stop observer.
 
-## Relationships and history
+## Task 014F.1 capability integration
 
+Run tests/resource.capabilities.integration.ts only on a fresh isolated 17
+cluster using the approved Task 014F.1 packet. Use loopback port 55432,
+the seven checksum-checked SQL migrations and the restricted infrapilot_test
+login inheriting infrapilot_app. Seed two assigned operators, an unassigned
+administrator and two targets per service. Start with no audit records.
+The run-specific AUDIT_TEST_CLUSTER marker must match the server cluster_name.
+Use TEST_DATABASE_URL and DISPOSABLE_AUDIT_TEST=true in a disposable process.
+Keep AWS, execution and both observers disabled. Only synthetic discovery
+responses enter these tests. Record the results before guarded teardown.
+Never run them against a cluster shared with the other integration suites.
+
+## Inventory reservations
+
+The [inventory query](../../apps/backend/src/modules/resources/resource.capabilities.ts)
+checks REQUESTED, IN_PROGRESS, ACCEPTED and UNKNOWN across actors by managed
+resource UUID. Existing SELECT grants on managed_resource_id and status suffice.
+Only a nullable busy indicator leaves the audit boundary. SUCCEEDED and FAILED
+release the slot. The partial unique index still arbitrates concurrent writes
+after this advisory read. The [receipt lookup](../api/README.md#operation-status-and-recovery)
+uses one parameterized SELECT per request. The composite foreign key ties
+audit rows to the registered identity. Current profile, actor ownership,
+assignment and RBAC are checked together. Existing audit SELECT grants on
+request_id, actor_user_id, managed_resource_id, action, status and updated_at
+suffice. The API exposes no role snapshot, provider error or idempotency key.
+The separate operations.integration.ts suite requires a fresh Task 014G
+disposable cluster with five synthetic receipts and restricted grants.
+It passed on PostgreSQL 17 with all seven existing migrations. The frontend
+reads these records through the authenticated API only. A browser timeout,
+a missing response or a paused poll never updates audit status or releases
+a reservation. UNKNOWN requires investigation even when inventory looks idle.
+
+## Relationships and history
 ```mermaid
 erDiagram
     users ||--o{ audit_operations : requests
@@ -392,7 +425,20 @@ progress writes. No additional migration or privilege is needed.
   the slot permanently under the current rules.
 - These limits are local scheduling choices. A single verified desired
   state establishes neither application readiness nor exclusive causation.
-  Reboot is excluded from both observation and expiry.
+  Reboot remains excluded from observation and expiry in the current build.
+
+**014I.2C Reboot review.** The frontend and backend both have static
+approval locks. No environment switch enables Reboot. With approval simulated
+in offline tests, a confirmed EC2 reboot uses the current actor, assignment,
+action grant, two running-state preflights, audit claim and one SDK send.
+[RebootInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_RebootInstances.html)
+only queues work. An acknowledged request stays ACCEPTED. An ambiguous send
+stays restricted. The proposed worker uses database age, including across
+restart. At the first healthy pass at or after ten minutes it conditionally
+moves an unverified ACCEPTED reboot to UNKNOWN, retaining the unique reservation.
+It never infers success from instance state. No automatic success or release
+path exists. The evidence and separately approved resolution in steps 4 and 5
+below are prerequisites for live use. Keep IAM Reboot access excluded.
 
 ### Owner investigation and crash recovery
 

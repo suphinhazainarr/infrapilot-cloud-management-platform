@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { matchPath, Outlet, useLocation, useOutletContext } from "react-router";
 import { Header } from "@/components/Header";
 import { Sidebar } from "@/components/Sidebar";
-import { navigation } from "@/lib/navigation";
+import { activity, navigation } from "@/lib/navigation";
 
 export function DashboardLayout() {
   const permissions = useOutletContext<string[]>();
@@ -31,7 +31,7 @@ export function DashboardLayout() {
       </aside>
       <div className="min-w-0 flex-1">
         <Header
-          inventory={page?.path === "/" || (!!page && "service" in page)}
+          inventory={page?.path === "/" || page === activity || (!!page && "service" in page)}
           title={title}
           group={page?.group}
           collapsed={collapsed}

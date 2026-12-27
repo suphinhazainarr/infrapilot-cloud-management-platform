@@ -10,6 +10,6 @@ export function createEc2LifecycleRouter(authenticate: RequestHandler, lookup: U
     execute && ((actor, instanceId, key, action) => execute({ actor, instanceId, key, action, confirmed: true })));
   register("/ec2/:instanceId/start", "EC2_START");
   register("/ec2/:instanceId/stop", "EC2_STOP");
-  register("/ec2/:instanceId/reboot", "EC2_REBOOT");
+  register("/ec2/:instanceId/reboot", "EC2_REBOOT", execute?.rebootApproved);
   return router;
 }

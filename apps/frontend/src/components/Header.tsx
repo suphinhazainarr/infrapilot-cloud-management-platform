@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useOperator } from "@/hooks/useLifecycle";
 import { ChevronRight, Eye, FlaskConical, Menu, PanelLeft } from "lucide-react";
 import { BackendStatus } from "@/components/BackendStatus";
 import { Sidebar } from "@/components/Sidebar";
@@ -34,6 +35,7 @@ type HeaderProps = {
 };
 
 export function Header({ inventory, title, group, collapsed, onToggle }: HeaderProps) {
+  const operator = useOperator();
   return (
     <header className="sticky top-0 z-20 flex flex-wrap items-center gap-x-2 border-b bg-card px-4 sm:h-18 sm:flex-nowrap sm:px-6 xl:px-8">
       <div className="flex min-h-14 min-w-0 flex-1 items-center gap-1.5 text-sm font-medium sm:gap-3">
@@ -57,7 +59,7 @@ export function Header({ inventory, title, group, collapsed, onToggle }: HeaderP
       </div>
       {inventory ? (
         <Badge className="bg-blue-50 text-blue-800 sm:order-1 sm:mx-1">
-          <Eye size={14} aria-hidden="true" /> Read only
+          <Eye size={14} aria-hidden="true" /> {operator ? "Assigned resources" : "Read only"}
         </Badge>
       ) : (
         <Badge variant="demo" className="max-[360px]:px-2 sm:order-1 sm:mx-1">

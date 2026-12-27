@@ -11,6 +11,7 @@ import {
 } from "../src/modules/audit/audit.reconciliation.repository.js";
 import type { Operation } from "../src/modules/audit/audit.types.js";
 import { createEc2Reconciliation } from "../src/modules/resources/ec2.reconciliation.service.js";
+import { createAuditRepository } from "../src/modules/audit/audit.repository.js";
 
 const account = "1".repeat(12);
 const env = {
@@ -115,13 +116,34 @@ test("wrong identity, registration, region, tags and inconsistent state never es
   }
 });
 
-test("accepted reboot is preserved even past the deadline with a running target", async () => {
+test("the current review lock leaves historical reboots untouched", async () => {
   const { f, create } = fixture();
   Object.assign(f.row, { action: "EC2_REBOOT" });
   await create().run();
   f.row.ageMs = 601_000;
   await create().run();
   assert.equal(f.opens + f.attempts, 0);
+});
+
+test("reviewed reboot recovery expires to UNKNOWN across restart without inferring success from running", async () => {
+  const { f, repo, open } = fixture("EC2_REBOOT");
+  const observer = () => createEc2Reconciliation({ ...enabled, ec2RebootApproved: true }, repo, open)!;
+  f.row.ageMs = 599_999;
+  await observer().run();
+  assert.equal(f.status, "ACCEPTED");
+  f.row.ageMs++;
+  await observer().run();
+  await observer().run();
+  assert.equal(f.status, "UNKNOWN");
+  assert.equal(f.attempts, 1);
+  assert.equal(f.opens, 0);
+  assert.equal(f.observed, undefined);
+});
+
+test("no reboot success can be persisted from a running observation", () => {
+  const { f } = fixture("EC2_REBOOT");
+  const audit = createAuditRepository(() => assert.fail("no SQL expected"));
+  assert.throws(() => audit.succeed(f.row, "running"), /TRANSITION_CONFLICT/);
 });
 
 test("restart re-reads persisted work, never dispatches or reopens other statuses", async () => {
@@ -236,6 +258,9 @@ test("query filters persisted status, action, registration and scope with bounde
   assert.match(sql.text, /ORDER BY a.request_id LIMIT/);
   assert.doesNotMatch(sql.text, /SELECT \*|FOR UPDATE|idempotency_key|actor_role_snapshot/);
   assert.deepEqual(sql.values, [account, "us-west-2", cursor, batchSize]);
+  await createReconciliationRepository(() => ({ $queryRaw: query as unknown as PrismaClient["$queryRaw"] }), true)
+    .list(enabled.aws);
+  assert.match(statements[1].text, /a.status = 'ACCEPTED' AND a.action IN \('EC2_START', 'EC2_STOP', 'EC2_REBOOT'\)/);
 });
 
 test("a full page of transitional instances cannot starve the next page", async () => {

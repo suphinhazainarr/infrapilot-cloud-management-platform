@@ -1,5 +1,6 @@
 export const roleNames = ["ADMIN", "OPERATOR", "VIEWER"] as const;
 export const permissionCodes = [
+  "activity:readown", "activity:readall",
   "ec2:read", "ec2:start", "ec2:stop", "ec2:reboot",
   "rds:read", "rds:start", "rds:stop", "rds:reboot",
   "metrics:read", "users:read", "users:manage", "roles:assign", "resources:assign",

@@ -51,8 +51,17 @@ assignment together, then verify the target identity, tags and live state
 immediately before acting. Require confirmation, concurrency controls,
 idempotency and durable auditing. PostgreSQL cannot lock AWS state.
 
-## EC2 lifecycle authorization
+## Inventory capabilities
 
+Only assigned STS-verified development targets enter the [capability check](../api/README.md#lifecycle-capabilities).
+The active profile and fresh assignment query must agree on service read
+and exact ADMIN or OPERATOR action grants. Both execution and the service
+observer must be configured. Targeted inspection repeats EC2 state, EBS,
+management and stop protection checks or RDS standalone Single-AZ PostgreSQL
+checks. RDS name resolution must return the same immutable DbiResourceId.
+A failed capability check cannot grant an action or expand inventory.
+
+## EC2 lifecycle authorization
 The [EC2 POST routes](../api/README.md#ec2-lifecycle) select the action in
 server code. Require an authenticated ACTIVE user, exact start, stop or reboot
 permission, ADMIN or OPERATOR membership, confirmation and the separate

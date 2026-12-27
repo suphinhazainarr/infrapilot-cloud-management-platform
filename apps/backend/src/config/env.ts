@@ -42,6 +42,8 @@ export function readEnv(source: NodeJS.ProcessEnv) {
   }
 
   return {
+    // Owner review pending. No environment variable can enable Reboot.
+    ec2RebootApproved: false,
     reconciliationEnabled: enabled("AWS_EC2_RECONCILIATION_ENABLED"),
     rdsReconciliationEnabled: enabled("AWS_RDS_RECONCILIATION_ENABLED"),
     rdsObservationMs: Number(minutes) * 60_000,

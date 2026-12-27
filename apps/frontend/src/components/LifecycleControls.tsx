@@ -30,7 +30,7 @@ const problems: Record<NonNullable<Outcome["problem"]>, string> = {
   ineligible: "The current resource state or configuration prevents this action.",
   busy: "Another operation may still be unresolved. Do not submit another request.",
   conflict: "This request conflicts with an existing operation. Contact an administrator.",
-  unavailable: "The operation service is unavailable. Ask an administrator to check the request before taking further action.",
+  unavailable: "The operation service is unavailable. " + caution,
   rejected: "AWS rejected this operation.",
   interrupted: "The connection was interrupted or timed out. " + caution,
   malformed: "The response could not be verified. " + caution,
@@ -44,8 +44,8 @@ function message({ status, problem }: Outcome, action: Action) {
     case "IN_PROGRESS": return "Request in progress. Completion has not been verified.";
     case "ACCEPTED": return action === "reboot"
       ? "Reboot accepted. The current resource state cannot verify a restart. Ask an administrator to confirm completion."
-      : "Request accepted. Completion has not been verified.";
-    case "SUCCEEDED": return "Completion verified.";
+      : "AWS accepted the request. Completion has not been verified.";
+    case "SUCCEEDED": return "Completion verified. The expected infrastructure state was observed.";
     case "FAILED": return "The operation failed.";
     default: return caution;
   }
@@ -101,8 +101,8 @@ function Confirmation({ item, action, cancel, submit, restoreFocus }: {
   );
 }
 
-export function LifecycleControls({ item }: { item: Resource }) {
-  const { operation, permitted, available, confirm } = useLifecycle(item);
+export function LifecycleControls({ item, fresh }: { item: Resource; fresh: boolean }) {
+  const { operation, permitted, available, confirm, recovery } = useLifecycle(item, fresh);
   const [selected, select] = useState<Action>();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const feedback = useRef<HTMLDivElement>(null);
@@ -110,7 +110,11 @@ export function LifecycleControls({ item }: { item: Resource }) {
   const warning = operation?.problem || operation?.status === "UNKNOWN" || operation?.status === "FAILED";
   const Icon = operation?.pending ? LoaderCircle : warning ? AlertTriangle :
     operation?.status === "SUCCEEDED" ? CheckCircle2 : operation ? Clock3 : LockKeyhole;
-  const explanation = !permitted ? "Read-only access" : "No lifecycle actions available";
+  const explanation = recovery === "revoked" ? "Access changed. Sign in again to verify your permissions."
+    : recovery === "incomplete" ? "Operation recovery incomplete. Actions are locked. Reload to check again."
+    : !permitted ? "Read-only access" : recovery === "checking" ? "Checking for pending operations..."
+    : item.lifecycle?.busy === true ? "Resource busy. Actions are unavailable."
+    : "No lifecycle actions available";
   const feedbackId = useId();
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
@@ -122,6 +126,8 @@ export function LifecycleControls({ item }: { item: Resource }) {
             <div className="min-w-0">
               <p><strong>{labels[operation.action]}</strong><span className="sr-only"> for {id}</span> &middot; {operation.pending ? "Submitting request..." : message(operation, operation.action)}</p>
               {operation.requestId && <p className="[overflow-wrap:anywhere]">Request ID <code>{operation.requestId}</code></p>}
+              {operation.paused && <p>Tracking paused. Do not retry. Reload to check pending operations.</p>}
+              {recovery === "incomplete" && <p>{explanation}</p>}
             </div>
           </div>
         ) : !available.length ? (

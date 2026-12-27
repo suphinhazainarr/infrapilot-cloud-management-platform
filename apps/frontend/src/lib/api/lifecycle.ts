@@ -1,8 +1,9 @@
 import type { Resource, Service } from "./resources";
+import { ec2RebootApproved } from "../lifecycleAvailability";
 
 export const actions = ["start", "stop", "reboot"] as const;
 export type Action = typeof actions[number];
-const statuses = ["REQUESTED", "IN_PROGRESS", "ACCEPTED", "SUCCEEDED", "FAILED", "UNKNOWN"] as const;
+export const statuses = ["REQUESTED", "IN_PROGRESS", "ACCEPTED", "SUCCEEDED", "FAILED", "UNKNOWN"] as const;
 type Status = typeof statuses[number];
 export type Target = { service: Service; id: string };
 export type Outcome = {
@@ -57,8 +58,6 @@ function parse(code: number, data: unknown, target: Target, action: Action): Out
     case "400 Bad request":
     case "413 Request body too large":
     case "415 Unsupported media type": return { problem: "invalid" };
-    case "403 Forbidden": return { problem: "forbidden", requestId };
-    case "404 Resource unavailable": return { problem: "unassigned", requestId };
     case "409 Instance ineligible": return { problem: "ineligible", requestId };
     case "409 Operation conflict": return { problem: "busy", requestId };
     case "409 Idempotency conflict": return { problem: "conflict", requestId };
@@ -75,7 +74,8 @@ function parse(code: number, data: unknown, target: Target, action: Action): Out
 // One call per explicit confirmation. Never replay a POST to check progress.
 export async function submitLifecycle(target: Target, action: Action, token: string, session: AbortSignal): Promise<Outcome> {
   if (!token || session.aborted) return { problem: "expired" };
-  if (!validTarget(target) || !actions.includes(action)) return { problem: "invalid" };
+  if (!validTarget(target) || (action !== "start" && action !== "stop" &&
+      !(ec2RebootApproved() && target.service === "ec2" && action === "reboot"))) return { problem: "invalid" };
   try {
     // Allow credentials, two inspections, audit transactions and the single dispatch.
     const signal = AbortSignal.any([session, AbortSignal.timeout(210_000)]);
@@ -88,6 +88,8 @@ export async function submitLifecycle(target: Target, action: Action, token: str
     });
     signal.throwIfAborted();
     if (response.status === 401) return { problem: "expired" };
+    if (response.status === 403) return { problem: "forbidden" };
+    if (response.status === 404) return { problem: "unassigned" };
     const body: unknown = await response.json();
     signal.throwIfAborted();
     return parse(response.status, body, target, action);

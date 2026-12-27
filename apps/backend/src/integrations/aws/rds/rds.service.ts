@@ -19,6 +19,26 @@ export function isDiscoveredRds(item: RdsInstanceDto) {
   return verified.has(item);
 }
 
+function plainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+function validSubnetPlacement(group: unknown): boolean {
+  if (group === undefined) return true;
+  if (!plainRecord(group)) return false;
+  const subnets = group.Subnets;
+  if (subnets === undefined) return true;
+  if (!Array.isArray(subnets) || !subnets.length) return false;
+  for (const subnet of subnets) {
+    if (!plainRecord(subnet)) return false;
+    const outpost = subnet.SubnetOutpost;
+    // Regional SDK responses can include an empty structure. Any field,
+    // even an invalid ARN or an unknown future field, blocks eligibility.
+    if (outpost !== undefined && (!plainRecord(outpost) || Reflect.ownKeys(outpost).length !== 0)) return false;
+  }
+  return true;
+}
+
 // Resolve names for dispatch and immutable IDs for observation. Never fall back to a full scan.
 export async function describeRdsTarget(config: EnabledAwsConfig, clients: RdsDiscoveryClients,
   target: { identifier: string } | { dbiResourceId: string }, abortSignal: AbortSignal) {
@@ -39,8 +59,8 @@ export async function describeRdsTarget(config: EnabledAwsConfig, clients: RdsDi
       db.PendingModifiedValues?.DBInstanceIdentifier !== undefined || db.PendingModifiedValues?.MultiAZ === true ||
       db.SecondaryAvailabilityZone !== undefined || db.AutomationMode !== undefined ||
       db.CustomIamInstanceProfile !== undefined || db.DBSystemId !== undefined || db.CustomerOwnedIpEnabled ||
-      db.MultiTenant || db.DBSubnetGroup?.Subnets?.some(subnet => subnet.SubnetOutpost) ||
-      !/^us-west-2[a-z]$/.test(db.AvailabilityZone ?? "") ||
+      db.MultiTenant || !validSubnetPlacement(db.DBSubnetGroup) ||
+      typeof db.AvailabilityZone !== "string" || !/^us-west-2[a-z]$/.test(db.AvailabilityZone) ||
       (byName ? resource.dbInstanceIdentifier !== target.identifier : resource.dbiResourceId !== target.dbiResourceId)) return;
   // Reject competing case variants of the development scope keys, even
   // though AWS itself treats tag keys as case-sensitive.

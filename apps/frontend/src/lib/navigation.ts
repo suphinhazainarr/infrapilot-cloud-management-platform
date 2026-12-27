@@ -26,15 +26,14 @@ export const inventories = [
   },
 ] as const;
 
+export const activity = {
+  path: "/activity",
+  title: "Activity Logs",
+  group: "Workspace",
+  icon: Activity,
+};
+
 export const placeholders = [
-  {
-    path: "/activity",
-    title: "Activity Logs",
-    group: "Workspace",
-    icon: Activity,
-    description: "Review access decisions and resource operations across the platform.",
-    unavailable: "The demo does not record or store audit events.",
-  },
   {
     path: "/users",
     title: "User Access",
@@ -53,4 +52,4 @@ export const placeholders = [
   },
 ];
 
-export const navigation = [overview, ...inventories, ...placeholders];
+export const navigation = [overview, ...inventories, activity, ...placeholders];

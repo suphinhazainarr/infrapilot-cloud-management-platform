@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { EnabledAwsConfig } from "../../integrations/aws/aws.config.js";
 import type { ResourceType } from "../../generated/prisma/client.js";
 
@@ -17,4 +18,9 @@ export function validResourceId(type: ResourceType, id: unknown): id is string {
 export function validScope(config: EnabledAwsConfig) {
   return config.enabled === true && config.region === "us-west-2" &&
     typeof config.expectedAccountId === "string" && /^[0-9]{12}$/.test(config.expectedAccountId);
+}
+
+// Stable per actor and immutable identity. Never accept this value as authorization.
+export function resourceRef(actor: string, account: string, region: string, type: ResourceType, id: string) {
+  return createHash("sha256").update(JSON.stringify([actor, account, region, type, id])).digest("base64url");
 }

@@ -1,3 +1,4 @@
+import { resourceRef } from "../src/modules/resources/identity.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -157,7 +158,10 @@ for (const type of ["EC2", "RDS"] as const) {
       state.profile!.roles = [role];
       const result = await request(200);
       assert.equal(new Date(result.fetchedAt).toISOString(), result.fetchedAt);
-      assert.deepEqual(result, { resources: [expected[type]], count: 1, fetchedAt: result.fetchedAt });
+      assert.deepEqual(result, { resources: [{ ...expected[type], resourceRef: resourceRef(
+        state.profile!.id, account, config.region, type, type === "EC2" ? EC2 : RDS), lifecycle: {
+        enabled: false, allowedActions: [], busy: null,
+      } }], count: 1, fetchedAt: result.fetchedAt });
     }
     state.failure = "gone";
     const gone = await request(200);

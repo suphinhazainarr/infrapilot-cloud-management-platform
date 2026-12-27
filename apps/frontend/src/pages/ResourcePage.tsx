@@ -21,7 +21,7 @@ function yesNo(value: boolean | null) {
   return value === null ? null : value ? "Yes" : "No";
 }
 
-function ResourceCard({ item }: { item: Resource }) {
+function ResourceCard({ item, fresh }: { item: Resource; fresh: boolean }) {
   const ec2 = "instanceId" in item;
   const Icon = ec2 ? Cpu : Database;
   const details = {
@@ -64,7 +64,7 @@ function ResourceCard({ item }: { item: Resource }) {
           </div>
         ))}
       </dl>
-      <LifecycleControls item={item} key={JSON.stringify(item)} />
+      <LifecycleControls item={item} fresh={fresh} key={JSON.stringify([fresh, item])} />
     </Card>
   );
 }
@@ -111,7 +111,8 @@ export function ResourcePage({ page }: { page: Page }) {
             <EmptyState icon={page.icon} title="No resources to display"
               description="No authorized resources are currently available to you." />
           )}
-          {result.resources.map(item => <ResourceCard key={"instanceId" in item ? item.instanceId : item.dbInstanceIdentifier} item={item} />)}
+          {result.resources.map(item => <ResourceCard key={"instanceId" in item ? item.instanceId : item.dbInstanceIdentifier}
+            item={item} fresh={inventory.fresh} />)}
         </>
       )}
     </>

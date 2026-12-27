@@ -98,6 +98,7 @@ export function createAuditRepository(getClient: () => Pick<PrismaClient, "$quer
         status = 'ACCEPTED', accepted_at = ${now}, aws_request_id = ${safeRequestId(awsRequestId)}`);
     },
     succeed(ref: Reference, observed?: string) {
+      if (ref.action === "EC2_REBOOT") throw new AuditError("TRANSITION_CONFLICT");
       return transition(ref, "ACCEPTED", Prisma.sql`
         status = 'SUCCEEDED', completed_at = ${now}, observed_state = ${safeState(observed)}`);
     },

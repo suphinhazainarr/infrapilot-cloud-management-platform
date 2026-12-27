@@ -18,7 +18,8 @@ export type LifecycleClients = {
   destroy(): void;
 };
 
-export function inspectTarget(config: EnabledAwsConfig, clients: LifecycleClients, id: string, action: Ec2Action) {
+export function inspectTarget(config: EnabledAwsConfig, clients: Pick<LifecycleClients, "sts" | "ec2">,
+  id: string, action: Ec2Action, parent?: AbortSignal) {
   return withDiscoveryDeadline(async abortSignal => {
     let target;
     try {
@@ -51,7 +52,7 @@ export function inspectTarget(config: EnabledAwsConfig, clients: LifecycleClient
       if (attribute.DisableApiStop.Value) throw new IneligibleState();
     }
     return resource;
-  });
+  }, parent);
 }
 
 const rejections = new Set([

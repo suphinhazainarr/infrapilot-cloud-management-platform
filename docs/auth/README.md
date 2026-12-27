@@ -279,3 +279,7 @@ discovery when AWS is enabled.
    available, defer this check until one is authorized.
 5. Sign out. Verify that Cognito returns to `http://localhost:5173/`, the
    login page appears and a fresh request without credentials gets 401.
+
+## Operation access
+
+[Status and recovery](../api/README.md#operation-status-and-recovery) require an ACTIVE owner, current service read permission and assignment to the scoped immutable registration. ADMIN has no ownership exception. Inventory references and request IDs convey no authority.

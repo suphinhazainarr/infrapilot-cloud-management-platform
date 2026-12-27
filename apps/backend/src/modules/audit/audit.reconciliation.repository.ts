@@ -5,7 +5,7 @@ import { createAuditRepository } from "./audit.repository.js";
 import type { Reference } from "./audit.types.js";
 
 export type AcceptedEc2 = Reference & {
-  action: "EC2_START" | "EC2_STOP";
+  action: "EC2_START" | "EC2_STOP" | "EC2_REBOOT";
   instanceId: string;
   ageMs: number;
 };
@@ -49,9 +49,11 @@ function repository<Row extends AcceptedEc2 | AcceptedRds, State extends string>
   };
 }
 
-export function createReconciliationRepository(getClient: Client) {
+export function createReconciliationRepository(getClient: Client, rebootApproved = false) {
   return repository<AcceptedEc2, "running" | "stopped">(getClient, Prisma.sql`m.aws_resource_id AS "instanceId"`,
-    Prisma.sql`a.action IN ('EC2_START', 'EC2_STOP') AND m.resource_type = 'EC2'`);
+    rebootApproved
+      ? Prisma.sql`a.action IN ('EC2_START', 'EC2_STOP', 'EC2_REBOOT') AND m.resource_type = 'EC2'`
+      : Prisma.sql`a.action IN ('EC2_START', 'EC2_STOP') AND m.resource_type = 'EC2'`);
 }
 
 export function createRdsReconciliationRepository(getClient: Client) {

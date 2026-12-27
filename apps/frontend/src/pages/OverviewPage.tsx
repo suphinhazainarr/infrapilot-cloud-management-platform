@@ -9,10 +9,12 @@ import { RefreshControls, failureMessage } from "@/components/RefreshControls";
 import { Card } from "@/components/ui/card";
 import { summarize } from "@/lib/resourceStatus";
 import { useResources } from "@/hooks/useResources";
+import { useActivityRevision } from "@/hooks/useLifecycle";
 
 export function OverviewPage() {
   const ec2 = useResources("ec2");
   const rds = useResources("rds");
+  const activityRevision = useActivityRevision();
   const inventories = [ec2, rds];
   const [filter, setFilter] = useState("");
   const rows = inventories.flatMap(({ result }) => result?.status === "success" ? result.resources : []);
@@ -77,7 +79,7 @@ export function OverviewPage() {
         ) : (
           <EmptyState icon={TriangleAlert} title="Inventory unavailable" description="No resource totals are available." />
         )}
-        <RecentActivity />
+        {activityRevision !== null && <RecentActivity key={`activity-${activityRevision}`} />}
       </div>
     </>
   );

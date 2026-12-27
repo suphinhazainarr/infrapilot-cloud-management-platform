@@ -1,3 +1,4 @@
+import { resourceRef } from "./identity.js";
 import type { ResourceType } from "../../generated/prisma/client.js";
 import { createAwsClients } from "../../integrations/aws/aws.clients.js";
 import type { EnabledAwsConfig } from "../../integrations/aws/aws.config.js";
@@ -9,6 +10,7 @@ import type { ApplicationUser } from "../users/user.middleware.js";
 import { publicEc2, publicRds } from "./resource.dto.js";
 import { filterAssigned } from "./resource.filter.js";
 import type { createAssignmentLookup } from "./resource.repository.js";
+import { unavailable, type createCapabilities } from "./resource.capabilities.js";
 
 type Clients = Ec2DiscoveryClients & RdsDiscoveryClients & { destroy(): void };
 export class DiscoveryUnavailable extends Error {}
@@ -17,6 +19,7 @@ export function createResourceService(
   config: EnabledAwsConfig | { enabled: false },
   lookup: ReturnType<typeof createAssignmentLookup>,
   createClients: (config: EnabledAwsConfig) => Clients = createAwsClients,
+  capabilities?: ReturnType<typeof createCapabilities>,
 ) {
   let clients: Clients | undefined;
 
@@ -42,9 +45,14 @@ export function createResourceService(
 
       const result = await discover(type);
       const fetchedAt = new Date().toISOString();
-      const resources = result.type === "EC2"
-        ? filterAssigned(config, assignments, result.items).map(publicEc2)
-        : filterAssigned(config, assignments, result.items).map(publicRds);
+      const items = filterAssigned<(typeof result.items)[number]>(config, assignments, result.items);
+      const decisions = await capabilities?.(user, type, items);
+      const resources = items.map((item, index) => ({
+        ...("instanceId" in item ? publicEc2(item) : publicRds(item)),
+        resourceRef: resourceRef(user.id, item.awsAccountId, item.region, type,
+          "instanceId" in item ? item.instanceId : item.dbiResourceId),
+        lifecycle: decisions?.[index] ?? unavailable(),
+      }));
       return { resources, count: resources.length, fetchedAt };
     },
     destroy() {
