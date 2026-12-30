@@ -9,6 +9,7 @@ import type { EnabledAwsConfig } from "../aws.config.js";
 import { withDiscoveryDeadline } from "../aws.discovery.js";
 import type { IdentityClient } from "../aws.identity.js";
 import { describeTarget } from "./ec2.service.js";
+import { ec2RebootVerificationReady } from "./reboot.js";
 
 export type Ec2Action = Extract<AuditAction, "EC2_START" | "EC2_STOP" | "EC2_REBOOT">;
 export type LifecycleClients = {
@@ -38,7 +39,8 @@ export function inspectTarget(config: EnabledAwsConfig, clients: Pick<LifecycleC
         instance.Operator?.Managed || instance.Operator?.Principal ||
         Object.hasOwn(resource.tags, "aws:autoscaling:groupName") ||
         instance.RootDeviceType !== "ebs" || resource.state !== (starting ? "stopped" : "running") ||
-        code === undefined || !Number.isInteger(code) || (code & 0xff) !== (starting ? 80 : 16)) {
+        code === undefined || !Number.isInteger(code) || code < 0 || code > 65535 ||
+        (code & 0xff) !== (starting ? 80 : 16)) {
       throw new IneligibleState();
     }
     if (action === "EC2_STOP") {
@@ -62,6 +64,7 @@ const rejections = new Set([
 
 // The v3 reboot output only models metadata. Start and stop also return state changes.
 export async function dispatchEc2(clients: LifecycleClients, action: Ec2Action, id: string): Promise<DispatchOutcome> {
+  if (action === "EC2_REBOOT" && !ec2RebootVerificationReady()) throw new IneligibleState();
   if (!validResourceId("EC2", id)) throw new TargetUnavailable();
   const input = { InstanceIds: [id] };
   const options = { abortSignal: AbortSignal.timeout(12_000) };

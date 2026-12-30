@@ -21,10 +21,11 @@ export function createRdsReconciliation(
       !validScope(config) || config.profile !== "infrapilot-dev") return;
 
   return createObserver("RDS", config, repository, open, now, env.rdsObservationMs,
-    row => validResourceId("RDS", row.dbiResourceId) && (row.action === "RDS_START" || row.action === "RDS_STOP"),
+    row => validResourceId("RDS", row.dbiResourceId) && (row.action === "RDS_START" || row.action === "RDS_STOP" ||
+      (row.action === "RDS_REBOOT" && (row.rebootObserved === true || row.ageMs >= env.rdsObservationMs))),
     async (row, readers, signal) => {
       const db = await describeRdsTarget(config, readers, { dbiResourceId: row.dbiResourceId }, signal);
-      const desired = row.action === "RDS_START" ? "available" : "stopped";
+      const desired = row.action === "RDS_STOP" ? "stopped" : "available";
       if (db?.status === desired) return desired;
     });
 }

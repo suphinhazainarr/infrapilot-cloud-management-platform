@@ -23,7 +23,7 @@ type Input = {
 };
 
 export function createRdsLifecycleService(
-  env: Pick<ReturnType<typeof readEnv>, "aws" | "lifecycleEnabled" | "nodeEnv" | "rdsReconciliationEnabled">,
+  env: Pick<ReturnType<typeof readEnv>, "aws" | "lifecycleEnabled" | "nodeEnv" | "rdsReconciliationEnabled" | "rdsRebootApproved">,
   repository: AuditRepository,
   open: (config: EnabledAwsConfig) => Promise<RdsLifecycleClients> = createRdsLifecycleClients,
 ) {
@@ -32,10 +32,11 @@ export function createRdsLifecycleService(
       !validScope(config) || config.profile !== "infrapilot-dev") return;
   const audit = createAuditService(config, repository);
 
-  return async function execute({ actor, dbInstanceIdentifier, action, key, confirmed }: Input): Promise<Result> {
+  const rebootApproved = env.rdsRebootApproved === true;
+  const execute = async ({ actor, dbInstanceIdentifier, action, key, confirmed }: Input): Promise<Result> => {
     validateActor(actor, action);
     validateKey(key);
-    if (action === "RDS_REBOOT") throw new AuditError("INVALID_CONTEXT");
+    if (action === "RDS_REBOOT" && !rebootApproved) throw new AuditError("INVALID_CONTEXT");
     if (confirmed !== true || !validDbIdentifier(dbInstanceIdentifier)) throw new AuditError("INVALID_CONTEXT");
     const clients = await open(config);
     try {
@@ -55,6 +56,7 @@ export function createRdsLifecycleService(
       clients.destroy();
     }
   };
+  return Object.assign(execute, { rebootApproved });
 }
 
 export type RdsLifecycleService = ReturnType<typeof createRdsLifecycleService>;

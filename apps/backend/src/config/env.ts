@@ -2,6 +2,7 @@ import { isIP } from "node:net";
 import { readAuthConfig } from "../auth/auth.config.js";
 import { readDatabaseConfig } from "../database/database.config.js";
 import { readAwsConfig } from "../integrations/aws/aws.config.js";
+import { ec2RebootVerificationReady } from "../integrations/aws/ec2/reboot.js";
 
 export function readEnv(source: NodeJS.ProcessEnv) {
   const port = source.PORT ?? "4000";
@@ -41,14 +42,17 @@ export function readEnv(source: NodeJS.ProcessEnv) {
     throw new Error("AWS_RDS_OBSERVATION_MINUTES must be an integer from 15 to 360.");
   }
 
+  const lifecycleEnabled = enabled("AWS_LIFECYCLE_ENABLED");
+  const reconciliationEnabled = enabled("AWS_EC2_RECONCILIATION_ENABLED");
+  const rdsReconciliationEnabled = enabled("AWS_RDS_RECONCILIATION_ENABLED");
   return {
-    // Owner review pending. No environment variable can enable Reboot.
-    ec2RebootApproved: false,
-    reconciliationEnabled: enabled("AWS_EC2_RECONCILIATION_ENABLED"),
-    rdsReconciliationEnabled: enabled("AWS_RDS_RECONCILIATION_ENABLED"),
+    ec2RebootApproved: enabled("AWS_EC2_REBOOT_ENABLED") && lifecycleEnabled && reconciliationEnabled &&
+      ec2RebootVerificationReady(),
+    rdsRebootApproved: enabled("AWS_RDS_REBOOT_ENABLED") && lifecycleEnabled && rdsReconciliationEnabled,
+    reconciliationEnabled, rdsReconciliationEnabled,
     rdsObservationMs: Number(minutes) * 60_000,
     port: Number(port), host, nodeEnv,
-    aws, lifecycleEnabled: enabled("AWS_LIFECYCLE_ENABLED"),
+    aws, lifecycleEnabled,
     auth: readAuthConfig(source),
     database: readDatabaseConfig(source),
   };

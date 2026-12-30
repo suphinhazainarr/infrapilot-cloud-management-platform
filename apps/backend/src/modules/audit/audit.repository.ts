@@ -69,12 +69,12 @@ export function createAuditRepository(getClient: () => Pick<PrismaClient, "$quer
 
   // Only the fixed methods below can supply update fragments. The status predicate
   // and write are atomic. A miss never retries against a newly observed status.
-  async function transition(ref: Reference, expected: AuditOperationStatus, fields: Prisma.Sql) {
+  async function transition(ref: Reference, expected: AuditOperationStatus, fields: Prisma.Sql, guard = Prisma.empty) {
     const scope = Prisma.sql`request_id = ${ref.requestId}::uuid AND actor_user_id = ${ref.actorUserId}::uuid
       AND managed_resource_id = ${ref.managedResourceId}::uuid AND action = ${ref.action}::public.audit_action`;
     const [updated] = await query<Operation>(Prisma.sql`
       UPDATE public.audit_operations SET ${fields}, updated_at = ${now}
-      WHERE ${scope} AND status = ${expected}::public.audit_operation_status
+      WHERE ${scope} AND status = ${expected}::public.audit_operation_status ${guard}
       RETURNING request_id AS "requestId", action::text AS action, status::text AS status
     `);
     if (updated) return updated;
@@ -93,14 +93,21 @@ export function createAuditRepository(getClient: () => Pick<PrismaClient, "$quer
       return transition(ref, "REQUESTED", Prisma.sql`
         status = 'IN_PROGRESS', processing_started_at = ${now}, previous_state = ${safeState(previous)}`);
     },
-    accept(ref: Reference, awsRequestId?: string) {
+    accept(ref: Reference, awsRequestId?: string, evidence?: "rebooting") {
+      if ((ref.action === "RDS_REBOOT") !== (evidence === "rebooting")) throw new AuditError("TRANSITION_CONFLICT");
+      const marker = evidence === "rebooting" ? Prisma.sql`, observed_state = 'rebooting'` : Prisma.empty;
       return transition(ref, "IN_PROGRESS", Prisma.sql`
-        status = 'ACCEPTED', accepted_at = ${now}, aws_request_id = ${safeRequestId(awsRequestId)}`);
+        status = 'ACCEPTED', accepted_at = ${now}, aws_request_id = ${safeRequestId(awsRequestId)}${marker}`);
     },
     succeed(ref: Reference, observed?: string) {
-      if (ref.action === "EC2_REBOOT") throw new AuditError("TRANSITION_CONFLICT");
+      if (ref.action === "EC2_REBOOT" || (ref.action === "RDS_REBOOT" && observed !== "available")) {
+        throw new AuditError("TRANSITION_CONFLICT");
+      }
+      const proof = ref.action === "RDS_REBOOT"
+        ? Prisma.sql`AND previous_state = 'available' AND observed_state = 'rebooting' AND accepted_at IS NOT NULL`
+        : Prisma.empty;
       return transition(ref, "ACCEPTED", Prisma.sql`
-        status = 'SUCCEEDED', completed_at = ${now}, observed_state = ${safeState(observed)}`);
+        status = 'SUCCEEDED', completed_at = ${now}, observed_state = ${safeState(observed)}`, proof);
     },
     fail(ref: Reference, expected: Processing, code: FailureCode, observed?: string) {
       checkProcessing(expected);

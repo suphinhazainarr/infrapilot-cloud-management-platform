@@ -13,7 +13,7 @@ type OpenClients = (config: EnabledAwsConfig, signal: AbortSignal) =>
   Promise<Ec2DiscoveryClients & { destroy(): void }>;
 
 export function createEc2Reconciliation(
-  env: Pick<ReturnType<typeof readEnv>, "aws" | "nodeEnv" | "reconciliationEnabled" | "ec2RebootApproved">,
+  env: Pick<ReturnType<typeof readEnv>, "aws" | "nodeEnv" | "reconciliationEnabled">,
   repository: ReconciliationRepository,
   open: OpenClients = createObservationClients,
   now = () => performance.now(),
@@ -26,7 +26,7 @@ export function createEc2Reconciliation(
     // Reboot can only enter the observer's expiry branch. No EC2 state
     // proves a new boot. UNKNOWN retains the reservation for investigation.
     row => validResourceId("EC2", row.instanceId) && (row.action === "EC2_START" || row.action === "EC2_STOP" ||
-      (row.action === "EC2_REBOOT" && env.ec2RebootApproved === true && row.ageMs >= windowMs)),
+      (row.action === "EC2_REBOOT" && row.ageMs >= windowMs)),
     async (row, readers, signal) => {
       if (row.action === "EC2_REBOOT") return;
       const target = await describeTarget(config, readers, row.instanceId, signal);

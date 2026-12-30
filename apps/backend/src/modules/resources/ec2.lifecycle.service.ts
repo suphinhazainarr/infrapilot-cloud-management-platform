@@ -1,5 +1,6 @@
 import type { readEnv } from "../../config/env.js";
 import { createLifecycleClients } from "../../integrations/aws/aws.clients.js";
+import { ec2RebootVerificationReady } from "../../integrations/aws/ec2/reboot.js";
 import type { EnabledAwsConfig } from "../../integrations/aws/aws.config.js";
 import {
   dispatchEc2, inspectTarget, type Ec2Action, type LifecycleClients,
@@ -29,7 +30,7 @@ export function createEc2LifecycleService(
       !validScope(config) || config.profile !== "infrapilot-dev") return undefined;
   const audit = createAuditService(config, repository);
 
-  const rebootApproved = env.ec2RebootApproved === true;
+  const rebootApproved = env.ec2RebootApproved === true && ec2RebootVerificationReady();
   const execute = async ({ actor, instanceId, action, key, confirmed }: Input): Promise<Result> => {
     if (action === "EC2_REBOOT" && !rebootApproved) throw new AuditError("INVALID_CONTEXT");
     if (confirmed !== true) throw new AuditError("INVALID_CONTEXT");

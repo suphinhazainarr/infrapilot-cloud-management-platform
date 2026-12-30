@@ -48,7 +48,7 @@ export async function executeOperation<T extends OperationContext>(
   try {
     const outcome = await send(current);
     if (outcome.kind === "accepted") {
-      return { kind: "accepted", operation: await audit.markAccepted(claim, outcome.requestId) };
+      return { kind: "accepted", operation: await audit.markAccepted(claim, outcome.requestId, outcome.transition) };
     }
     if (outcome.kind === "rejected") {
       return { kind: "rejected", operation: await audit.markFailed(claim, "AWS_REJECTED") };

@@ -1,3 +1,4 @@
+import { isStandalone } from "./rds.mapper.js";
 import {
   RDSServiceException, RebootDBInstanceCommand, StartDBInstanceCommand, StopDBInstanceCommand, type RDSClient,
 } from "@aws-sdk/client-rds";
@@ -65,6 +66,14 @@ export async function dispatchRds(clients: RdsLifecycleClients, action: RdsActio
         returned.DBInstanceArn !== db.dbInstanceArn || returned.DBInstanceStatus !== expected ||
         (returned.Engine !== undefined && returned.Engine !== "postgres") || returned.MultiAZ === true) {
       return { kind: "unknown" };
+    }
+    // Only the response to this exact command can attribute the transition.
+    // Never adopt a later, potentially unrelated maintenance reboot.
+    if (action === "RDS_REBOOT") {
+      if (returned.Engine !== "postgres" || returned.MultiAZ !== false || !isStandalone(returned)) {
+        return { kind: "unknown" };
+      }
+      return { kind: "accepted", requestId: meta.requestId, transition: "rebooting" };
     }
     return { kind: "accepted", requestId: meta.requestId };
   } catch (error) {

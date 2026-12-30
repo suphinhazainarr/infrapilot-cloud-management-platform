@@ -27,7 +27,7 @@ try {
 const database = createDatabase(env.database);
 const audit = createAuditRepository(database.getClient);
 const rdsObserver = createRdsReconciliation(env, createRdsReconciliationRepository(database.getClient));
-const reconciliation = createEc2Reconciliation(env, createReconciliationRepository(database.getClient, env.ec2RebootApproved));
+const reconciliation = createEc2Reconciliation(env, createReconciliationRepository(database.getClient));
 // Construction is required for readiness. It does not establish continuing worker health.
 const readiness = {
   ...env,

@@ -18,7 +18,7 @@ const env = { ...aws, AWS_RDS_RECONCILIATION_ENABLED: "true" };
 function fixture(action: AcceptedRds["action"] = "RDS_START") {
   const row: AcceptedRds = {
     action, requestId: randomUUID(), managedResourceId: randomUUID(), actorUserId: randomUUID(),
-    dbiResourceId: immutable, ageMs: 0,
+    dbiResourceId: immutable, ageMs: 0, rebootObserved: false,
   };
   const f = {
     status: "ACCEPTED" as Operation["status"], opens: 0, closed: 0, lists: 0, time: 0, account,
@@ -109,16 +109,47 @@ for (const action of ["RDS_START", "RDS_STOP"] as const) {
   });
 }
 
-test("rebooting followed by available cannot prove attributed completion or trigger expiry", async () => {
+test("without command evidence an unrelated reboot cannot complete the request and expiry retains UNKNOWN", async () => {
   const { row, f, create } = fixture();
   Object.assign(row, { action: "RDS_REBOOT" });
   f.db.DBInstanceStatus = "rebooting";
   await create()!.run();
   f.db.DBInstanceStatus = "available";
+  await create()!.run();
+  assert.equal(f.status, "ACCEPTED");
   row.ageMs = 8_000_000;
   await create()!.run();
   assert.equal(f.opens, 0);
+  assert.equal(f.status, "UNKNOWN");
+});
+
+test("accepted RDS reboot needs persisted evidence and a later same-ID available read across restart", async () => {
+  const { row, f, create } = fixture("RDS_REBOOT");
+  row.rebootObserved = true;
+  f.db.DBInstanceStatus = "rebooting";
+  await create()!.run();
+  f.db.DBInstanceStatus = "available";
+  f.db.DbiResourceId = "db-" + "B".repeat(26);
+  await create()!.run();
   assert.equal(f.status, "ACCEPTED");
+  f.db.DbiResourceId = immutable;
+  await create()!.run();
+  assert.equal(f.status, "SUCCEEDED");
+  assert.equal(f.observed, "available");
+  assert.ok(f.commands.every(cmd => cmd instanceof GetCallerIdentityCommand || cmd instanceof DescribeDBInstancesCommand));
+});
+
+test("failed reboot verification never retries dispatch or reopens UNKNOWN after a deadline", async () => {
+  const { row, f, create, readers } = fixture("RDS_REBOOT");
+  row.rebootObserved = true;
+  readers.rds.send = async () => { throw Error("offline"); };
+  await create()!.run();
+  assert.equal(f.status, "ACCEPTED");
+  row.ageMs = 90 * 60_000;
+  await create()!.run();
+  await create()!.run();
+  assert.equal(f.status, "UNKNOWN");
+  assert.equal(f.opens, 1);
 });
 
 test("replacement, incorrect ARN, tags, scope and ambiguous pages cannot release the lock", async () => {

@@ -12,7 +12,7 @@ const standaloneEngines = new Set([
   "sqlserver-dev-ee", "sqlserver-ee", "sqlserver-ex", "sqlserver-se", "sqlserver-web",
 ]);
 
-function isStandalone(instance: DBInstance): boolean {
+export function isStandalone(instance: DBInstance): boolean {
   // A Multi-AZ DB instance can have a standby without belonging to a DB cluster.
   // Nonempty StatusInfos indicates a read replica even if the source fields are absent.
   return instance.DBClusterIdentifier === undefined &&

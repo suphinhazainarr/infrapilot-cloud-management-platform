@@ -116,18 +116,19 @@ test("wrong identity, registration, region, tags and inconsistent state never es
   }
 });
 
-test("the current review lock leaves historical reboots untouched", async () => {
+test("new dispatch disabled does not strand accepted reboots past the deadline", async () => {
   const { f, create } = fixture();
   Object.assign(f.row, { action: "EC2_REBOOT" });
   await create().run();
   f.row.ageMs = 601_000;
   await create().run();
-  assert.equal(f.opens + f.attempts, 0);
+  assert.equal(f.opens, 0);
+  assert.equal(f.status, "UNKNOWN");
 });
 
 test("reviewed reboot recovery expires to UNKNOWN across restart without inferring success from running", async () => {
   const { f, repo, open } = fixture("EC2_REBOOT");
-  const observer = () => createEc2Reconciliation({ ...enabled, ec2RebootApproved: true }, repo, open)!;
+  const observer = () => createEc2Reconciliation(enabled, repo, open)!;
   f.row.ageMs = 599_999;
   await observer().run();
   assert.equal(f.status, "ACCEPTED");
@@ -252,15 +253,12 @@ test("query filters persisted status, action, registration and scope with bounde
   const cursor = randomUUID();
   await repo.list(enabled.aws, cursor);
   const [sql] = statements;
-  assert.match(sql.text, /a.status = 'ACCEPTED' AND a.action IN \('EC2_START', 'EC2_STOP'\)/);
+  assert.match(sql.text, /a.status = 'ACCEPTED' AND a.action IN \('EC2_START', 'EC2_STOP', 'EC2_REBOOT'\)/);
   assert.match(sql.text, /m.id = a.managed_resource_id/);
   assert.match(sql.text, /m.resource_type = 'EC2'/);
   assert.match(sql.text, /ORDER BY a.request_id LIMIT/);
   assert.doesNotMatch(sql.text, /SELECT \*|FOR UPDATE|idempotency_key|actor_role_snapshot/);
   assert.deepEqual(sql.values, [account, "us-west-2", cursor, batchSize]);
-  await createReconciliationRepository(() => ({ $queryRaw: query as unknown as PrismaClient["$queryRaw"] }), true)
-    .list(enabled.aws);
-  assert.match(statements[1].text, /a.status = 'ACCEPTED' AND a.action IN \('EC2_START', 'EC2_STOP', 'EC2_REBOOT'\)/);
 });
 
 test("a full page of transitional instances cannot starve the next page", async () => {

@@ -4,7 +4,7 @@ import type { AccessResult } from "@/auth/applicationAccess";
 import { useAuthSession } from "@/auth/useAuthSession";
 import { actions, submitLifecycle, targetOf, validTarget, type Action } from "@/lib/api/lifecycle";
 import type { Resource, Service } from "@/lib/api/resources";
-import { ec2RebootApproved, verifiedActions } from "@/lib/lifecycleAvailability";
+import { supportsReboot, verifiedActions } from "@/lib/lifecycleAvailability";
 
 import { createTracker, operationKey, type Operation, type RecoveryState } from "@/lib/operationTracker";
 import { terminal } from "@/lib/api/operations";
@@ -22,18 +22,23 @@ type Lifecycle = {
 
 const Context = createContext<Lifecycle | null>(null);
 
-function allowed(item: Resource, access: Access) {
+function restriction(item: Resource, access: Access, action: Action) {
   const target = targetOf(item);
-  if (!access.operator || !validTarget(target) || item.environment !== "Development" ||
-      item.region !== "us-west-2" || !access.permissions.includes(target.service + ":read")) return [];
-  if (!("instanceId" in item) && (item.multiAz !== false || item.engine !== "postgres")) return [];
+  if (action === "reboot" && !supportsReboot(target.service)) return "EC2 restart verification is unavailable.";
+  if (!access.operator || !access.permissions.includes(target.service + ":read") ||
+      !access.permissions.includes(target.service + ":" + action)) return "You do not have permission for this action.";
+  if (!validTarget(target) || item.environment !== "Development" || item.region !== "us-west-2" ||
+      (!("instanceId" in item) && (item.multiAz !== false || item.engine !== "postgres"))) {
+    return "This configuration is unsupported.";
+  }
   const state = "instanceId" in item ? item.state : item.status;
-  const active = target.service === "ec2" ? "running" : "available";
-  const capabilities = verifiedActions(item);
-  return actions.filter(action => capabilities.includes(action) &&
-    (action !== "reboot" || (target.service === "ec2" && ec2RebootApproved())) &&
-    access.permissions.includes(target.service + ":" + action) &&
-    state === (action === "start" ? "stopped" : active));
+  const required = action === "start" ? "stopped" : target.service === "ec2" ? "running" : "available";
+  if (state !== required) return "The resource must be " + required + ".";
+  if (!item.resourceRef || !item.lifecycle || item.lifecycle.busy === null || !(item.expiresAt > Date.now())) {
+    return "Capabilities are stale or unavailable.";
+  }
+  if (!verifiedActions(item).includes(action)) return "The backend has disabled or withheld this action.";
+  return null;
 }
 
 // RequireAuth unmounts this boundary before a new identity, token or
@@ -77,7 +82,7 @@ export function LifecycleProvider({ access, children }: { access: Access; childr
     const signal = scope.current?.signal;
     const owner = tracker.current;
     if (!signal || signal.aborted || !owner || session?.status !== "authenticated" ||
-        !item.resourceRef || !allowed(item, access).includes(action)) return;
+        !item.resourceRef || restriction(item, access, action)) return;
     if (user?.expired !== false || !user.access_token) return session.expire();
     const target = targetOf(item);
     if (!owner.reserve(operationKey(target.service, item.resourceRef), action)) return;
@@ -94,10 +99,13 @@ export function useLifecycle(item: Resource, fresh: boolean) {
   const context = useContext(Context);
   const key = operationKey(targetOf(item).service, item.resourceRef ?? "");
   const operation = context?.operations.get(key);
-  const ready = fresh && context?.recovery === "ready" && (!operation || terminal(operation.status));
-  const available = ready ? allowed(item, context.access) : [];
+  const lock = context?.recovery !== "ready" ? "Operation checks are incomplete."
+    : (operation && !terminal(operation.status)) || item.lifecycle?.busy === true ? "An operation is unresolved."
+    : !fresh ? "Capabilities are stale or unavailable." : null;
+  const available = context && !lock ? actions.filter(action => !restriction(item, context.access, action)) : [];
+  const rebootReason = lock ?? (context && restriction(item, context.access, "reboot"));
   return {
-    operation, available, recovery: context?.recovery,
+    operation, available, rebootReason, recovery: context?.recovery,
     permitted: !!context?.access.operator,
     confirm: (action: Action) => {
       if (available.includes(action)) context?.submit(item, action);

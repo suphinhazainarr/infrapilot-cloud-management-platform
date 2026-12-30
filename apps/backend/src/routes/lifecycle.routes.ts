@@ -51,7 +51,7 @@ export function lifecycleRouter<A extends AuditAction>(
       }
       try {
         validateKey(keys[0]);
-        if (!execute || (action === "EC2_REBOOT" && !rebootApproved) || action === "RDS_REBOOT") {
+        if (!execute || (action.endsWith("_REBOOT") && rebootApproved !== true)) {
           return res.status(503).json({ error: "Lifecycle disabled" });
         }
         const result = await execute(actor, id, keys[0], action);

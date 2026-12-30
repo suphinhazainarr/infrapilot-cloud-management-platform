@@ -1,9 +1,9 @@
 import type { Action } from "./api/lifecycle";
-import type { Resource } from "./api/resources";
+import type { Resource, Service } from "./api/resources";
 
-// Static review lock, independent of inventory and runtime configuration.
-export function ec2RebootApproved() {
-  return false;
+// EC2 inventory can advertise dispatch without a trusted boot verifier.
+export function supportsReboot(service: Service) {
+  return service === "rds";
 }
 
 // The inventory parser has already validated the complete action list.

@@ -260,8 +260,8 @@ Vite variables, HTTP responses or application storage.
 
 ## EC2 lifecycle prerequisites
 
-See [backend readiness](../api/README.md#lifecycle-capabilities). Reboot SDK
-details below document future behavior only. Leave reboot permissions denied.
+See [backend readiness](../api/README.md#lifecycle-capabilities) and
+[Reboot completion and prerequisites](reboot.md). Leave Reboot disabled.
 
 Keep `AWS_LIFECYCLE_ENABLED=false`. The backend accepts only literal true or
 false. True requires enabled AWS integration, development mode, loopback
@@ -353,7 +353,7 @@ Only exact lowercase true or false values are accepted. Both switches require
 AWS integration, local development, loopback binding, infrapilot-dev temporary
 SSO credentials, expected account and us-west-2. Enabling the shared execution
 switch requires an initialized matching observer for Start and Stop.
-Both Reboot routes remain blocked under every configuration.
+Both Reboot routes also require their own provider flag, off by default.
 Neither observer enables execution. The RDS observer can operate by itself.
 
 [DescribeDBInstances](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_DescribeDBInstances.html)
@@ -391,7 +391,7 @@ are narrower than AWS support. The existing inventory scope is unchanged.
 | --- | --- | --- | --- |
 | [StartDBInstanceCommand](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_StartDBInstance.html) | stopped | starting | available |
 | [StopDBInstanceCommand](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_StopDBInstance.html) | available | stopping | stopped |
-| [RebootDBInstanceCommand](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_RebootDBInstance.html) | available | rebooting | Independent review required |
+| [RebootDBInstanceCommand](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_RebootDBInstance.html) | available | rebooting | Persisted command evidence then same immutable ID available |
 
 Only the verified DBInstanceIdentifier is sent. No ForceFailover,
 DBSnapshotIdentifier, modification, cluster, snapshot or deletion operation
@@ -424,4 +424,4 @@ resource ARNs, tag conditions and explicit negative cases. Restrict renames,
 replacement and competing automation independently. Verify both providers'
 IAM exposure, the database grants, outage window, costs, SSO session lifetime
 and owner recovery plan. EC2 dry runs do not validate RDS IAM. Live reboot
-testing remains blocked pending reliable attribution or controlled recovery.
+testing remains blocked pending frontend and recovery review.

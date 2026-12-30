@@ -9,6 +9,8 @@ import { createDatabase } from "../src/database/database.client.js";
 import { createActivityRepository } from "../src/modules/activity/activity.repository.js";
 import { createActivityService } from "../src/modules/activity/activity.service.js";
 import { parseActivity } from "../src/modules/activity/activity.validation.js";
+import { createAuditRepository } from "../src/modules/audit/audit.repository.js";
+import { createRdsReconciliationRepository } from "../src/modules/audit/audit.reconciliation.repository.js";
 import { requireApplicationUser } from "../src/modules/users/user.middleware.js";
 import { createUserLookup } from "../src/modules/users/user.repository.js";
 
@@ -115,6 +117,38 @@ test("PostgreSQL 17 activity grants, scope and keyset pagination", async t => {
     assert.deepEqual(await page(admin, "to=" + items[0].requestedAt), empty);
     assert.equal((await page(admin, "from=" + items[0].requestedAt)).items.length, 3);
     assert.deepEqual(await page(admin, "status=UNKNOWN"), empty);
+  });
+  await t.test("RDS reboot evidence survives repository recreation and guards completion under runtime grants", async () => {
+    const audit = createAuditRepository(db.getClient);
+    const scope = { enabled: true, profile: "infrapilot-dev", expectedAccountId: "111111111111", region: "us-west-2" } as const;
+    const target = { actorUserId: admin.id, awsAccountId: scope.expectedAccountId, region: scope.region,
+      resourceType: "RDS", awsResourceId: "db-" + "A".repeat(26), action: "RDS_REBOOT" } as const;
+    const [grant] = await audit.authorization(target);
+    const intent = { ...target, managedResourceId: grant.managedResourceId, roles: [...admin.roles] };
+    const attempts = await Promise.all([audit.insert(intent, randomUUID()), audit.insert(intent, randomUUID())]);
+    assert.equal(attempts.filter(Boolean).length, 1);
+    const op = attempts.find(Boolean);
+    assert.ok(op);
+    const ref = { ...intent, requestId: op.requestId };
+    await audit.claim(ref, "available");
+    assert.throws(() => audit.accept(ref, randomUUID()), /TRANSITION_CONFLICT/);
+    await audit.accept(ref, randomUUID(), "rebooting");
+    const resumed = createRdsReconciliationRepository(db.getClient);
+    const [row] = await resumed.list(scope);
+    assert.equal(row.rebootObserved, true);
+    assert.equal(row.dbiResourceId, target.awsResourceId);
+    assert.equal((await resumed.succeed(row, "available")).status, "SUCCEEDED");
+    const legacy = await audit.insert(intent, randomUUID());
+    assert.ok(legacy);
+    await audit.claim({ ...intent, requestId: legacy.requestId }, "available");
+    // Simulate a receipt without evidence only in this disposable fixture.
+    await db.getClient().$executeRaw`UPDATE audit_operations SET status='ACCEPTED',
+      accepted_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE request_id=${legacy.requestId}::uuid`;
+    const [missing] = await resumed.list(scope);
+    assert.equal(missing.rebootObserved, false);
+    await assert.rejects(resumed.succeed(missing, "available"), /TRANSITION_CONFLICT/);
+    assert.equal((await resumed.expire(missing)).status, "UNKNOWN");
+    assert.equal(await audit.insert(intent, randomUUID()), undefined);
   });
   await t.test("stale profiles cannot bypass assignment, resource read, activity or status revocations", async () => {
     sql("DELETE FROM user_resource_assignments WHERE user_id=(SELECT id FROM users WHERE cognito_sub='ADMIN')");

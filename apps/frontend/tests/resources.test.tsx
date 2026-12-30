@@ -176,14 +176,16 @@ test("EC2 requires confirmation, submits once and refreshes without claiming com
 test("the current EC2 review lock rejects reboot even if advertised", async () => {
   permitActions();
   permissions.push("ec2:reboot");
-  resource.mockResolvedValueOnce(inventory({ ...compute, lifecycle: decision("reboot") }));
+  resource.mockResolvedValueOnce(inventory({ ...compute, lifecycle: { ...decision("stop"), allowedActions: ["reboot", "stop"] } }));
   await timedVisit("/ec2");
+  expect(button("Stop")).toHaveProperty("disabled", false);
+  expect(screen.getByText(/EC2 restart verification/)).toBeTruthy();
   expect(button("Reboot")).toHaveProperty("disabled", true);
   expect(resource).toHaveBeenCalledOnce();
 });
 
 test("reviewed EC2 reboot confirms once and running never establishes completion", async () => {
-  vi.spyOn(lifecyclePolicy, "ec2RebootApproved").mockReturnValue(true);
+  vi.spyOn(lifecyclePolicy, "supportsReboot").mockReturnValue(true);
   permitActions();
   permissions.push("ec2:reboot");
   const running = { ...compute, lifecycle: { enabled: true, busy: false, allowedActions: ["stop", "reboot"] } };
@@ -912,7 +914,8 @@ test("only an exact, idle decision with a valid reference can activate a card", 
   const idle = decision("stop");
   const invalid = [null, {}, [], "enabled", { ...idle, busy: true }, { ...idle, busy: null },
     { ...idle, enabled: false }, { ...idle, enabled: 1 }, { ...idle, extra: true },
-    decision("STOP"), decision("reboot"), decision("start"), { ...idle, allowedActions: ["stop", "start"] },
+    decision("STOP"), decision("REBOOT"), decision("start"), { ...idle, allowedActions: ["stop", "start"] },
+    { ...idle, allowedActions: ["start", "reboot"] }, { ...idle, allowedActions: ["reboot", "reboot"] },
     { ...idle, allowedActions: ["stop", "stop"] }, { ...idle, allowedActions: "stop" }];
   resource.mockResolvedValueOnce(inventory(...invalid.map((lifecycle, i) => ({
     ...db, dbInstanceIdentifier: "db-" + i, lifecycle,
@@ -922,6 +925,113 @@ test("only an exact, idle decision with a valid reference can activate a card", 
   for (const action of ["Start", "Stop", "Reboot"]) {
     expect(screen.getAllByRole("button", { name: action }).every(b => b.hasAttribute("disabled"))).toBe(true);
   }
+});
+
+const rebootDb = { ...db, lifecycle: decision("reboot") };
+const rebootReceipt = { ...receipt, action: "RDS_REBOOT" };
+
+test.each([
+  ["feature withheld", { lifecycle: decision("stop") }, /disabled or withheld/],
+  ["stopped", { status: "stopped" }, /must be available/],
+  ["transition", { status: "rebooting" }, /must be available/],
+  ["unsupported", { multiAz: true }, /unsupported/],
+  ["missing grant", {}, /do not have permission/],
+  ["stale", { lifecycle: null }, /stale or unavailable/],
+  ["busy", { lifecycle: { enabled: false, busy: true, allowedActions: [] } }, /operation is unresolved/],
+] as const)("RDS reboot explains a locked card (%s)", async (reason, override, explanation) => {
+  permitActions();
+  if (reason === "missing grant") permissions = permissions.filter(p => p !== "rds:reboot");
+  resource.mockResolvedValueOnce(inventory({ ...rebootDb, ...override }));
+  await timedVisit("/rds");
+  expect(button("Reboot")).toHaveProperty("disabled", true);
+  expect(screen.getByText(explanation)).toBeTruthy();
+  expect(resource).toHaveBeenCalledOnce();
+});
+
+test("RDS reboot confirms once and waits for verified completion and fresh inventory", async () => {
+  permitActions();
+  const both = { ...db, lifecycle: { ...decision("stop"), allowedActions: ["stop", "reboot"] } };
+  const refreshed = deferred();
+  resource.mockResolvedValueOnce(inventory(both))
+    .mockResolvedValueOnce(Response.json({ requestId, action: "RDS_REBOOT", dbInstanceIdentifier: "test-db",
+      status: "ACCEPTED" }, { status: 202 }))
+    .mockResolvedValueOnce(inventory(both)).mockReturnValueOnce(refreshed.promise);
+  reads.mockResolvedValueOnce(recovery()).mockResolvedValueOnce(Response.json({ ...rebootReceipt, status: "SUCCEEDED" }));
+  await timedVisit("/rds");
+  expect(button("Stop")).toHaveProperty("disabled", false);
+  click("Reboot");
+  const dialog = screen.getByRole("dialog");
+  for (const label of ["Reboot RDS database", "test-db", "Development", "us-west-2", "active database connections"]) {
+    expect(dialog.textContent).toContain(label);
+  }
+  click("Cancel");
+  expect(resource).toHaveBeenCalledOnce();
+  click("Reboot");
+  const confirm = button("Confirm reboot");
+  await act(async () => { confirm.click(); confirm.click(); });
+  const posts = resource.mock.calls.filter(([, init]) => init?.method === "POST");
+  expect(posts).toHaveLength(1);
+  expect(posts[0][0]).toBe("/api/v1/resources/rds/test-db/reboot");
+  expect(screen.getByText(/Reboot accepted by AWS/)).toBeTruthy();
+  expect(screen.queryByText(/Reboot completion verified/)).toBeNull();
+  expect(button("Reboot")).toHaveProperty("disabled", true);
+  expect(button("Stop")).toHaveProperty("disabled", true);
+  await advance(5000);
+  expect(screen.getByText(/Reboot completion verified/)).toBeTruthy();
+  expect(button("Reboot")).toHaveProperty("disabled", true);
+  await act(async () => refreshed.resolve(inventory(rebootDb)));
+  expect(button("Reboot")).toHaveProperty("disabled", false);
+  expect(button("Stop")).toHaveProperty("disabled", true);
+});
+
+test("lost reboot response recovers UNKNOWN by reference across reload without resubmission", async () => {
+  permitActions();
+  const unknown = { ...rebootReceipt, status: "UNKNOWN" };
+  reads.mockResolvedValueOnce(recovery()).mockResolvedValueOnce(recovery(unknown)).mockResolvedValueOnce(recovery(unknown));
+  resource.mockResolvedValueOnce(inventory(rebootDb)).mockRejectedValueOnce(Error("private"))
+    .mockImplementation(async () => inventory(rebootDb));
+  const first = await timedVisit("/rds");
+  click("Reboot");
+  await act(async () => click("Confirm reboot"));
+  expect(screen.getByText(/Do not retry/)).toBeTruthy();
+  expect(screen.queryByText(/private/)).toBeNull();
+  await advance(5000);
+  expect(screen.getByText(requestId)).toBeTruthy();
+  first.unmount();
+  await act(async () => { visit("/rds"); });
+  expect(screen.getByText(/Reboot outcome uncertain/)).toBeTruthy();
+  expect(button("Reboot")).toHaveProperty("disabled", true);
+  expect(resource.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+});
+
+test.each([401, 403, "identity"] as const)("reboot tracking clears private receipts on %s", async reason => {
+  permitActions();
+  reads.mockResolvedValueOnce(recovery(rebootReceipt));
+  await timedVisit("/rds");
+  expect(screen.getByText(requestId)).toBeTruthy();
+  if (reason === "identity") {
+    const replacement = testUser();
+    replacement.profile.sub = "replacement";
+    await act(async () => manager.events.load(replacement));
+  } else {
+    reads.mockResolvedValueOnce(new Response(null, { status: reason }));
+    await advance(5000);
+  }
+  expect(screen.queryByText(requestId)).toBeNull();
+  expect(screen.queryByText(/Reboot accepted/)).toBeNull();
+});
+
+test("recovered reboot distinguishes requested, processing and failed", async () => {
+  permitActions();
+  reads.mockResolvedValueOnce(recovery({ ...rebootReceipt, status: "REQUESTED" }))
+    .mockResolvedValueOnce(Response.json({ ...rebootReceipt, status: "IN_PROGRESS" }))
+    .mockResolvedValueOnce(Response.json({ ...rebootReceipt, status: "FAILED" }));
+  await timedVisit("/rds");
+  expect(screen.getByText(/Reboot requested/)).toBeTruthy();
+  await advance(5000);
+  expect(screen.getByText(/Processing reboot request/)).toBeTruthy();
+  await advance(5000);
+  expect(screen.getByText(/Reboot failed/)).toBeTruthy();
 });
 
 test("RDS Start uses one confirmation and stays locked through acceptance until fresh capabilities", async () => {
@@ -1097,7 +1207,7 @@ test("recovered UNKNOWN stays restricted without polling or releasing on idle in
 
 test("a busy card reveals no receipt from another actor", async () => {
   permitActions();
-  resource.mockResolvedValueOnce(inventory({ ...db, lifecycle: { enabled: true, busy: true, allowedActions: [] } }));
+  resource.mockResolvedValueOnce(inventory({ ...db, lifecycle: { enabled: false, busy: true, allowedActions: [] } }));
   await timedVisit("/rds");
   expect(screen.getByText(/Resource busy/)).toBeTruthy();
   expect(screen.queryByText(/Request ID/)).toBeNull();

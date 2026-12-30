@@ -22,6 +22,7 @@ async function evaluate(type: "EC2" | "RDS", state: string, options: {
   wrongRegion?: boolean; status?: string; failure?: boolean; revoked?: boolean; noGrant?: boolean;
   subnetGroup?: unknown;
   rebootApproved?: boolean;
+  rdsRebootApproved?: boolean;
 } = {}) {
   const id = type === "EC2" ? "i-12345678" : "db-" + "B".repeat(26);
   const req = { user: { id: "test" } } as Request;
@@ -71,6 +72,7 @@ async function evaluate(type: "EC2" | "RDS", state: string, options: {
   const open = async () => clients(true);
   const check = createCapabilities({ aws, nodeEnv: "development", lifecycleEnabled: !options.disabled,
     ec2RebootApproved: options.rebootApproved,
+    rdsRebootApproved: options.rdsRebootApproved,
     reconciliationEnabled: type !== "EC2" || !options.noObserver,
     rdsReconciliationEnabled: type !== "RDS" || !options.noObserver },
     () => ({ $queryRaw: query as unknown as PrismaClient["$queryRaw"] }),
@@ -136,15 +138,28 @@ test("stop protection and RDS name reuse fail closed", async () => {
   assert.deepEqual(await evaluate("RDS", "available", { replaced: true }), idle);
 });
 
-test("only reviewed, authorized running EC2 can advertise reboot separately from Stop", async () => {
+test("even a forced EC2 approval cannot advertise reboot without trusted verification", async () => {
   const options = { rebootApproved: true };
   const both = await evaluate("EC2", "running", options);
-  assert.deepEqual(both.allowedActions.slice().sort(), ["reboot", "stop"]);
-  assert.deepEqual((await evaluate("EC2", "running", { ...options, protected: true })).allowedActions, ["reboot"]);
+  assert.deepEqual(both.allowedActions, ["stop"]);
+  assert.deepEqual((await evaluate("EC2", "running", { ...options, protected: true })).allowedActions, []);
   assert.deepEqual((await evaluate("EC2", "stopped", options)).allowedActions, ["start"]);
   assert.deepEqual((await evaluate("RDS", "available", options)).allowedActions, ["stop"]);
   for (const change of [{ noObserver: true }, { noGrant: true }, { disabled: true }, { role: "VIEWER" as const }]) {
     assert.deepEqual(await evaluate("EC2", "running", { ...options, ...change }), idle);
+  }
+});
+
+test("RDS reboot capability is independent, fresh and scoped to eligible idle databases", async () => {
+  const options = { rdsRebootApproved: true };
+  const check = (changes = {}) => evaluate("RDS", "available", { ...options, ...changes });
+  assert.deepEqual((await check()).allowedActions.sort(), ["reboot","stop"]);
+  assert.deepEqual((await check({ missing: true })).allowedActions, ["reboot"]);
+  assert.deepEqual((await evaluate("EC2", "running", options)).allowedActions, ["stop"]);
+  assert.deepEqual((await evaluate("RDS", "stopped", options)).allowedActions, ["start"]);
+  for (const change of [{ disabled: true }, { noObserver: true }, { role: "VIEWER" }, { noGrant: true },
+    { unsupported: true }, { replaced: true }, { status: "UNKNOWN" }, { revoked: true }]) {
+    assert.deepEqual((await check(change)).allowedActions, []);
   }
 });
 

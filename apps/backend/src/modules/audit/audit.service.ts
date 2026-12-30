@@ -112,9 +112,9 @@ export function createAuditService(config: EnabledAwsConfig, repository: AuditRe
       return summary(await repository.claim(ref, previous), ref, "IN_PROGRESS");
     },
 
-    async markAccepted(operation: Operation, awsRequestId?: string) {
+    async markAccepted(operation: Operation, awsRequestId?: string, transition?: "rebooting") {
       const ref = reference(operation, "IN_PROGRESS");
-      return summary(await repository.accept(ref, awsRequestId), ref, "ACCEPTED");
+      return summary(await repository.accept(ref, awsRequestId, transition), ref, "ACCEPTED");
     },
 
     async markSucceeded(operation: Operation, observed?: string) {

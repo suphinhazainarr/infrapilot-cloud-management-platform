@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient, type ResourceType } from "../../generated/pr
 import { createObservationClients, createRdsObservationClients } from "../../integrations/aws/aws.clients.js";
 import { withDiscoveryDeadline } from "../../integrations/aws/aws.discovery.js";
 import { inspectTarget } from "../../integrations/aws/ec2/ec2.lifecycle.js";
+import { ec2RebootVerificationReady } from "../../integrations/aws/ec2/reboot.js";
 import { isDiscoveredEc2 } from "../../integrations/aws/ec2/ec2.service.js";
 import type { Ec2InstanceDto } from "../../integrations/aws/ec2/ec2.types.js";
 import { requireEligible } from "../../integrations/aws/rds/rds.lifecycle.js";
@@ -17,7 +18,7 @@ type Action = "start" | "stop" | "reboot";
 type Decision = { enabled: boolean; allowedActions: Action[]; busy: boolean | null };
 type Row = { id: string; busy: boolean; start: boolean; stop: boolean; reboot: boolean };
 type Settings = Pick<ReturnType<typeof readEnv>, "aws" | "nodeEnv" | "lifecycleEnabled" |
-  "reconciliationEnabled" | "rdsReconciliationEnabled"> & { ec2RebootApproved?: boolean };
+  "reconciliationEnabled" | "rdsReconciliationEnabled"> & { ec2RebootApproved?: boolean; rdsRebootApproved?: boolean };
 
 export function unavailable(): Decision {
   return { enabled: false, allowedActions: [], busy: null };
@@ -45,7 +46,7 @@ export function createCapabilities(env: Settings, getClient: () => Pick<PrismaCl
             AND o.status IN ('REQUESTED','IN_PROGRESS','ACCEPTED','UNKNOWN')) AS busy,
           bool_or(r.name IN ('ADMIN','OPERATOR') AND p.code = ${service + ":start"}) AS start,
           bool_or(r.name IN ('ADMIN','OPERATOR') AND p.code = ${service + ":stop"}) AS stop,
-          bool_or(r.name IN ('ADMIN','OPERATOR') AND p.code = 'ec2:reboot') AS reboot
+          bool_or(r.name IN ('ADMIN','OPERATOR') AND p.code = ${service + ":reboot"}) AS reboot
         FROM public.users u
         JOIN public.user_resource_assignments a ON a.user_id = u.id
         JOIN public.managed_resources m ON m.id = a.resource_id
@@ -75,13 +76,14 @@ export function createCapabilities(env: Settings, getClient: () => Pick<PrismaCl
       decisions[index].busy = row.busy;
       if (!enabled || row.busy || !user.roles.some(role => role === "ADMIN" || role === "OPERATOR")) return;
       const state = ec2 ? item.state : item.status;
-      if (ec2 && state === "running" && env.ec2RebootApproved === true &&
-          row.reboot === true && user.permissions.includes("ec2:reboot")) {
+      if (!ec2 && (item.engine !== "postgres" || item.multiAz !== false || !item.dbInstanceArn)) return;
+      const reboot = ec2 ? env.ec2RebootApproved === true && ec2RebootVerificationReady() : env.rdsRebootApproved;
+      if (state === (ec2 ? "running" : "available") && reboot === true &&
+          row.reboot === true && user.permissions.includes(`${service}:reboot`)) {
         jobs.push({ index, action: "reboot" });
       }
       const action = state === "stopped" ? "start" : state === (ec2 ? "running" : "available") ? "stop" : null;
       if (!action || row[action] !== true || !user.permissions.includes(`${service}:${action}`)) return;
-      if (!ec2 && (item.engine !== "postgres" || item.multiAz !== false || !item.dbInstanceArn)) return;
       jobs.push({ index, action });
     });
     if (!jobs.length) return decisions;
@@ -102,7 +104,7 @@ export function createCapabilities(env: Settings, getClient: () => Pick<PrismaCl
               } else if (!("instanceId" in item) && "rds" in clients) {
                 const current = await describeRdsTarget(config, clients, { identifier: item.dbInstanceIdentifier }, signal);
                 if (!current || current.dbiResourceId !== item.dbiResourceId) continue;
-                requireEligible(current, start ? "RDS_START" : "RDS_STOP");
+                requireEligible(current, action === "reboot" ? "RDS_REBOOT" : start ? "RDS_START" : "RDS_STOP");
               } else continue;
               if (!signal.aborted) {
                 decisions[index].enabled = true;

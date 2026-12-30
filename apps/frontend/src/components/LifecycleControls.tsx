@@ -12,12 +12,12 @@ const warnings = {
   ec2: {
     start: "Starting this instance may incur compute charges.",
     stop: "Stopping interrupts services. Unsaved work and data on instance store volumes can be lost.",
-    reboot: "Connections will drop. A hard reboot is possible. Completion requires independent verification.",
+    reboot: "Restarting the operating system may temporarily interrupt hosted applications. A hard reboot is possible.",
   },
   rds: {
     start: "Database charges resume. Recovery can take minutes or hours.",
     stop: "Connections will close. Storage and backup costs continue. RDS automatically starts the database after seven consecutive days.",
-    reboot: "Database connections will drop. Pending parameter changes may apply. Completion requires independent verification.",
+    reboot: "Rebooting temporarily interrupts database service and may disconnect active database connections. Pending parameter changes may apply.",
   },
 };
 const caution = "The outcome is uncertain. Do not retry. Ask an administrator to investigate.";
@@ -39,12 +39,20 @@ const problems: Record<NonNullable<Outcome["problem"]>, string> = {
 
 function message({ status, problem }: Outcome, action: Action) {
   if (problem) return problems[problem];
+  if (action === "reboot") {
+    switch (status) {
+      case "REQUESTED": return "Reboot requested.";
+      case "IN_PROGRESS": return "Processing reboot request.";
+      case "ACCEPTED": return "Reboot accepted by AWS. Completion has not been verified.";
+      case "SUCCEEDED": return "Reboot completion verified.";
+      case "FAILED": return "Reboot failed.";
+      default: return "Reboot outcome uncertain. Do not retry. Ask an administrator to investigate.";
+    }
+  }
   switch (status) {
     case "REQUESTED": return "Request recorded. Execution has not been verified.";
     case "IN_PROGRESS": return "Request in progress. Completion has not been verified.";
-    case "ACCEPTED": return action === "reboot"
-      ? "Reboot accepted. The current resource state cannot verify a restart. Ask an administrator to confirm completion."
-      : "AWS accepted the request. Completion has not been verified.";
+    case "ACCEPTED": return "AWS accepted the request. Completion has not been verified.";
     case "SUCCEEDED": return "Completion verified. The expected infrastructure state was observed.";
     case "FAILED": return "The operation failed.";
     default: return caution;
@@ -102,7 +110,7 @@ function Confirmation({ item, action, cancel, submit, restoreFocus }: {
 }
 
 export function LifecycleControls({ item, fresh }: { item: Resource; fresh: boolean }) {
-  const { operation, permitted, available, confirm, recovery } = useLifecycle(item, fresh);
+  const { operation, permitted, available, rebootReason, confirm, recovery } = useLifecycle(item, fresh);
   const [selected, select] = useState<Action>();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const feedback = useRef<HTMLDivElement>(null);
@@ -116,6 +124,7 @@ export function LifecycleControls({ item, fresh }: { item: Resource; fresh: bool
     : item.lifecycle?.busy === true ? "Resource busy. Actions are unavailable."
     : "No lifecycle actions available";
   const feedbackId = useId();
+  const reasonId = useId();
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
       <div id={feedbackId} ref={feedback} tabIndex={-1} role="status" aria-atomic="true"
@@ -133,6 +142,7 @@ export function LifecycleControls({ item, fresh }: { item: Resource; fresh: bool
         ) : !available.length ? (
           <span className="flex items-center gap-2"><LockKeyhole aria-hidden="true" size={14} />{explanation}</span>
         ) : "Choose an action to review it."}
+        {rebootReason && <p id={reasonId}>Reboot unavailable. {rebootReason}</p>}
       </div>
       <div role="group" aria-label={"Lifecycle actions for " + id} aria-describedby={feedbackId}
         aria-busy={!!operation?.pending} className="flex flex-wrap gap-2">
@@ -140,6 +150,7 @@ export function LifecycleControls({ item, fresh }: { item: Resource; fresh: bool
           const Glyph = icons[action];
           return (
             <Button key={action} type="button" disabled={!available.includes(action)} size="sm" variant="outline"
+              aria-describedby={action === "reboot" && rebootReason ? reasonId : undefined}
               aria-haspopup="dialog" onClick={event => { trigger.current = event.currentTarget; select(action); }}>
               <Glyph aria-hidden="true" />{labels[action]}
             </Button>

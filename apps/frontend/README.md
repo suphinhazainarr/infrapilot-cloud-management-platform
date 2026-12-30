@@ -24,14 +24,24 @@ to the service cards. The overview does not show an audit history.
 
 ## Lifecycle controls
 
-Task 014H validates [lifecycle capabilities](../../docs/api/README.md#lifecycle-capabilities)
+The dashboard validates [lifecycle capabilities](../../docs/api/README.md#lifecycle-capabilities)
 from authenticated inventory. [verifiedActions](src/lib/lifecycleAvailability.ts)
-accepts only a decision with enabled true, busy false and one lowercase
-Start or Stop action. Missing, malformed or ambiguous evidence leaves
+accepts only an enabled, idle decision with a valid reference. The action
+list can contain start alone, stop, reboot or both stop and reboot in either
+order. Missing, malformed or ambiguous evidence leaves
 controls disabled. Inventory timestamps more than 60 seconds from browser
 time cannot authorize an action. Eligibility expires 60 seconds after observation
 and is checked again on confirmation. Refreshing, going offline or hiding the page invalidates
-an open confirmation. Reboot is disabled in both the UI and the POST client.
+an open confirmation.
+
+Task 016B adds [Reboot](../../docs/aws/reboot.md) to the same confirmation
+and receipt flow. Both the control and POST client block EC2 Reboot even if
+advertised. EC2 lacks trusted boot verification. RDS Reboot requires an
+available database, rds:reboot and explicit, fresh authorization for reboot.
+The backend omits denial reasons, so the UI cannot distinguish a disabled
+feature from every other reason an otherwise eligible action was withheld.
+Review the connection outage warning before confirming. Keep both flags off
+until separately approved.
 
 - An ACTIVE ADMIN or OPERATOR needs both service read and exact action
   permissions. A VIEWER alone cannot act. Only Development in us-west-2
@@ -52,7 +62,8 @@ an open confirmation. Reboot is disabled in both the UI and the POST client.
   [status and recovery responses](../../docs/api/README.md#operation-status-and-recovery).
   At sign-in or reload, actions wait for a complete unresolved list.
   Failure or truncation locks actions until a new session check or reload.
-  Historical Reboot reservations are readable and cannot be submitted.
+  Recovered Reboot reservations block additional actions. Only a verified
+  SUCCEEDED receipt establishes completion. Running or available alone is insufficient.
 
 ### Receipts and visibility
 

@@ -17,7 +17,7 @@ import { account, arn, aws, database, identifier, immutable, outpost, regionalGr
 const path = "rds/" + identifier;
 type Mutation = StartDBInstanceCommand | StopDBInstanceCommand | RebootDBInstanceCommand;
 
-async function fixture(t: TestContext, active = true, reconcile = true) {
+async function fixture(t: TestContext, active = true, reconcile = true, reboot = false) {
   t.mock.method(SimpleFetcher.prototype, "fetch", async () => keySet(first.jwk));
   t.mock.method(console, "info", () => {});
   const mock = mockAudit("RDS", immutable, account, ["rds:start", "rds:stop", "rds:reboot"]);
@@ -27,7 +27,7 @@ async function fixture(t: TestContext, active = true, reconcile = true) {
   const descriptions: DescribeDBInstancesCommand[] = [];
   const providerId = randomUUID();
   const $metadata = { httpStatusCode: 200, requestId: providerId, attempts: 1 };
-  const options = readEnv({ ...env, ...aws, AWS_LIFECYCLE_ENABLED: String(active),
+  const options = readEnv({ ...env, ...aws, AWS_LIFECYCLE_ENABLED: String(active), AWS_RDS_REBOOT_ENABLED: String(reboot),
     AWS_RDS_RECONCILIATION_ENABLED: String(reconcile), AWS_EC2_RECONCILIATION_ENABLED: "true" });
   const service = createRdsLifecycleService(options, repo, async () => {
     state.factories++;
@@ -140,15 +140,16 @@ test("disabled, viewer, missing permission and unassigned ADMIN denied before mu
 });
 
 
-for (const action of ["start", "stop"]) {
+for (const action of ["start", "stop", "reboot"]) {
   test(action + " sends only the verified name once and reauthorizes the replay", async t => {
-    const { post, db, state, descriptions, events, mutations, providerId } = await fixture(t);
+    const { post, db, state, descriptions, events, mutations, providerId } = await fixture(t, true, true, action === "reboot");
     db.DBInstanceStatus = action === "start" ? "stopped" : "available";
     const input = { path: path + "/" + action, key: randomUUID() };
     const result = await post(202, input);
     assert.deepEqual(result, { requestId: state.keys.get(input.key)?.requestId, dbInstanceIdentifier: identifier,
       action: "RDS_" + action.toUpperCase(), status: "ACCEPTED" });
     assert.equal(state.provider, providerId);
+    assert.equal(state.evidence, action === "reboot" ? "rebooting" : undefined);
     assert.deepEqual(events, ["sts", "describe", "authorize", "authorize", "REQUESTED", "authorize",
       "IN_PROGRESS", "sts", "describe", "authorize", "dispatch", "ACCEPTED"]);
     assert.equal(descriptions.length, 2);
@@ -313,6 +314,68 @@ for (const sameKey of [true, false]) {
     assert.equal(state.keys.size, 1);
   });
 }
+
+test("RDS reboot rejects revoked access, failover, production and unsupported databases", async t => {
+  const { state, db, post, mutations } = await fixture(t, true, true, true);
+  const input = { path: path + "/reboot" };
+  await post(400, { ...input, body: '{"confirmed":true,"ForceFailover":true}' });
+  await post(400, { ...input, key: null });
+  state.status = "DISABLED";
+  await post(403, input);
+  state.status = "ACTIVE";
+  state.permissions = ["rds:stop"];
+  await post(403, input);
+  state.permissions = ["rds:reboot"];
+  state.assigned = false;
+  await post(404, input);
+  state.assigned = true;
+  for (const status of ["stopped", "starting", "rebooting", "modifying"]) {
+    db.DBInstanceStatus = status;
+    await post(409, input);
+  }
+  for (const change of [{ MultiAZ: true }, { DBClusterIdentifier: "cluster" }, { Engine: "mysql" },
+    { TagList: [database().TagList![0], { Key: "Environment", Value: "Production" }] }]) {
+    Object.assign(db, database(), { DBInstanceStatus: "available" }, change);
+    await post(404, input);
+    delete db.DBClusterIdentifier;
+  }
+  Object.assign(db, database(), { DBInstanceStatus: "available" });
+  state.change = () => { state.assigned = false; };
+  await post(404, input);
+  assert.equal(state.code, "AUTHORIZATION_REVOKED");
+  assert.equal(mutations.length, 0);
+});
+
+for (const scenario of ["reject", "wrong", "arn", "state", "timeout", "malformed"]) {
+  test("RDS reboot handles " + scenario + " without replaying the command", async t => {
+    const { state, db, post, mutations } = await fixture(t, true, true, true);
+    db.DBInstanceStatus = "available";
+    state.response = scenario;
+    const input = { path: path + "/reboot", key: randomUUID() };
+    const denied = scenario === "reject";
+    const receipt = await post(denied ? 409 : 503, input);
+    assert.equal(receipt.status, denied ? "FAILED" : "UNKNOWN");
+    assert.equal((await post(200, input)).status, receipt.status);
+    if (!denied) await post(409, { path: path + "/stop" });
+    assert.equal(mutations.length, 1);
+    assert.equal(state.evidence, undefined);
+  });
+}
+
+test("concurrent RDS reboot intents reserve one dispatch", async t => {
+  const { state, db, post, mutations, statuses } = await fixture(t, true, true, true);
+  db.DBInstanceStatus = "available";
+  let release!: () => void;
+  const both = new Promise<void>(resolve => { release = resolve; });
+  const timeout = setTimeout(release, 3000);
+  t.after(() => clearTimeout(timeout));
+  let arrivals = 0;
+  state.beforeInsert = async () => { if (++arrivals === 2) release(); await both; };
+  const submit = () => post([202,409], { path: path + "/reboot" });
+  await Promise.all([submit(), submit()]);
+  assert.deepEqual(statuses.sort(), [202,409]);
+  assert.equal(mutations.length, 1);
+});
 
 test("Reboot remains disabled after authentication and permission checks", async t => {
   const { state, post, mutations } = await fixture(t);

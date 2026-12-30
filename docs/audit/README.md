@@ -204,8 +204,8 @@ avoid client clocks.
 Use markFailed only for a definitive failure. After ambiguous dispatch or
 a lost response use markUnknown with the current receipt. Preserve any
 recorded acceptance. No method leaves UNKNOWN, SUCCEEDED or FAILED.
-A reboot requires evidence beyond running or available. The future caller
-must establish completion before calling markSucceeded.
+The repository rejects EC2 reboot success. For RDS it requires a persisted
+reboot transition before a separate available observation can close the request.
 
 Failure to record or claim means **no dispatch**. A crash, revoked access
 before claim or lost write acknowledgement may leave a reserved slot. A
@@ -355,12 +355,12 @@ while bounding polling. [RDS startup can take hours](https://docs.aws.amazon.com
 Set AWS_RDS_OBSERVATION_MINUTES only to a whole number from 15 through 360.
 Changing it also changes the deadline of existing accepted RDS operations.
 
-RDS_REBOOT stays ACCEPTED and reserved regardless of age. A transition from
-rebooting to available could result from maintenance or another operator.
-The mutable summary stores no durable sequence of independently timed
-observations tied to a provider operation. Recording intermediate progress
-would also break the current clock invariant. A poll can miss the outage.
-Do not infer completion. Keep live reboot tests blocked. For owner review,
+RDS_REBOOT records rebooting in observed_state atomically with ACCEPTED
+only for an identity-matched command response. A subsequent verified
+available observation replaces that marker on success. Missing direct
+evidence yields UNKNOWN. Older accepted rows without the marker can only
+expire to UNKNOWN. A separate maintenance reboot cannot supply the marker.
+Keep live reboot tests blocked. For owner review,
 preserve the immutable identity, request IDs and times, correlate provider
 events and independently trusted pre/post PostgreSQL engine start times,
 exclude other restarts and document the evidence. Require separately reviewed
@@ -425,15 +425,14 @@ progress writes. No additional migration or privilege is needed.
   the slot permanently under the current rules.
 - These limits are local scheduling choices. A single verified desired
   state establishes neither application readiness nor exclusive causation.
-  Reboot remains excluded from observation and expiry in the current build.
+  EC2 Reboot participates only in deadline expiry.
 
-**014I.2C Reboot review.** The frontend and backend both have static
-approval locks. No environment switch enables Reboot. With approval simulated
-in offline tests, a confirmed EC2 reboot uses the current actor, assignment,
-action grant, two running-state preflights, audit claim and one SDK send.
+**EC2 Reboot review.** The frontend and backend both block new EC2 Reboot
+requests until trusted verification exists. No flag overrides that requirement.
+The following recovery behavior applies to pre-existing receipts.
 [RebootInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_RebootInstances.html)
 only queues work. An acknowledged request stays ACCEPTED. An ambiguous send
-stays restricted. The proposed worker uses database age, including across
+stays restricted. The worker uses database age, including across
 restart. At the first healthy pass at or after ten minutes it conditionally
 moves an unverified ACCEPTED reboot to UNKNOWN, retaining the unique reservation.
 It never infers success from instance state. No automatic success or release

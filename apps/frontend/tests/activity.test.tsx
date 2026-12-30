@@ -250,6 +250,22 @@ function recent(permissions = grants) {
   </MemoryRouter>;
 }
 
+test.each(["EC2", "RDS"])("%s reboot appears in Overview, Activity Logs and details", async resourceType => {
+  const item = { ...row, resourceType, resourceName: resourceType + " demo", action: resourceType + "_REBOOT",
+    status: "ACCEPTED", completedAt: null, previousState: resourceType === "EC2" ? "running" : "available",
+    observedState: resourceType === "RDS" ? "rebooting" : null };
+  vi.mocked(fetch).mockImplementation(async () => response([item]));
+  render(recent(["ec2:read", "rds:read", "activity:readall"]));
+  expect(await screen.findByText("reboot " + resourceType)).toBeTruthy();
+  expect(screen.getByText("AWS accepted").title).toContain("still unverified");
+  fireEvent.click(screen.getByRole("link", { name: "View all activity" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Details for " + item.resourceName + " reboot" }));
+  const details = screen.getByRole("dialog");
+  expect(details.textContent).toContain("reboot");
+  expect(details.textContent).toContain("still unverified");
+  expect(details.textContent).toContain(row.requestId);
+});
+
 test("recent activity preserves the first five in server order and links to the full history", async () => {
   const five = Array.from({ length: 5 }, (_, i) => ({
     ...row, requestId: crypto.randomUUID(), resourceName: "Resource " + (5 - i),

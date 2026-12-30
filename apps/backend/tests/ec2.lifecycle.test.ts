@@ -9,7 +9,8 @@ import {
 import { SimpleFetcher } from "aws-jwt-verify/https";
 import { readEnv } from "../src/config/env.js";
 import { mutationTransport } from "../src/integrations/aws/aws.clients.js";
-import type { LifecycleClients } from "../src/integrations/aws/ec2/ec2.lifecycle.js";
+import { dispatchEc2, type LifecycleClients } from "../src/integrations/aws/ec2/ec2.lifecycle.js";
+import { IneligibleState } from "../src/integrations/aws/lifecycle.js";
 import { createEc2LifecycleService } from "../src/modules/resources/ec2.lifecycle.service.js";
 import { env, first, keySet, token } from "./auth.fixture.js";
 
@@ -68,9 +69,9 @@ async function fixture(t: TestContext, active = true, reconcile = true, rebootAp
   const descriptions: DescribeInstancesCommand[] = [];
   const attributes: DescribeInstanceAttributeCommand[] = [];
   const $metadata = { httpStatusCode: 200, requestId: providerId, attempts: 1 };
-  const options = readEnv({ ...enabled, AWS_LIFECYCLE_ENABLED: String(active),
+  const options = readEnv({ ...enabled, AWS_LIFECYCLE_ENABLED: String(active), AWS_EC2_REBOOT_ENABLED: String(rebootApproved),
     AWS_EC2_RECONCILIATION_ENABLED: String(reconcile), AWS_RDS_RECONCILIATION_ENABLED: "true" });
-  const service = createEc2LifecycleService({ ...options, ec2RebootApproved: rebootApproved }, repo, async () => {
+  const service = createEc2LifecycleService(options, repo, async () => {
     state.factories++;
     return {
       destroy() { state.destroyed++; },
@@ -159,10 +160,10 @@ test("disabled, viewer, missing permission and unassigned ADMIN fail before AWS"
   assert.equal(state.keys.size, 0);
 });
 
-for (const action of ["start", "stop", "reboot"]) {
+for (const action of ["start", "stop"]) {
   test(action + " claims, rechecks and sends only a single instance ID, then replays without AWS", async t => {
     const { post, instance, state, events, descriptions, mutations, attributes, providerId } =
-      await fixture(t, true, true, action === "reboot");
+      await fixture(t, true, true, true);
     instance.State = action === "start" ? stopped : running;
     const input = { path: "ec2/" + instanceId + "/" + action, key: randomUUID() };
     const result = await post(202, input);
@@ -178,7 +179,7 @@ for (const action of ["start", "stop", "reboot"]) {
     }
     assert.equal(attributes.length, action === "stop" ? 2 : 0);
     for (const command of attributes) assert.deepEqual(command.input, { InstanceId: instanceId, Attribute: "disableApiStop" });
-    const Command = action === "start" ? StartInstancesCommand : action === "stop" ? StopInstancesCommand : RebootInstancesCommand;
+    const Command = action === "start" ? StartInstancesCommand : StopInstancesCommand;
     assert.ok(mutations[0] instanceof Command);
     assert.deepEqual(mutations[0].input, { InstanceIds: [instanceId] });
     instance.State = { Name: "pending" };
@@ -313,7 +314,19 @@ test("new stop protection after the claim prevents StopInstances", async t => {
   assert.equal(mutations.length, 0);
 });
 
-test("Reboot remains disabled after authentication and permission checks", async t => {
+test("Reboot defaults off and requires lifecycle and service-specific observation", async t => {
+  const both = { ...enabled, AWS_EC2_RECONCILIATION_ENABLED: "true", AWS_RDS_RECONCILIATION_ENABLED: "true" };
+  assert.equal(readEnv(both).ec2RebootApproved, false);
+  assert.equal(readEnv(both).rdsRebootApproved, false);
+  for (const key of ["AWS_EC2_REBOOT_ENABLED","AWS_RDS_REBOOT_ENABLED"]) {
+    for (const invalid of ["", "TRUE", "1", "yes"]) assert.throws(() => readEnv({ ...both, [key]: invalid }));
+    const parsed = readEnv({ ...both, [key]: "true" });
+    assert.equal(parsed.ec2RebootApproved, false);
+    assert.equal(parsed.rdsRebootApproved, key === "AWS_RDS_REBOOT_ENABLED");
+    const off = readEnv({ ...both, [key]: "true", AWS_LIFECYCLE_ENABLED: "false" });
+    assert.equal(off.ec2RebootApproved || off.rdsRebootApproved, false);
+  }
+  assert.equal(readEnv({ ...enabled, AWS_RDS_REBOOT_ENABLED: "true" }).rdsRebootApproved, false);
   assert.equal(readEnv({ ...enabled, AWS_EC2_REBOOT_ENABLED: "true" }).ec2RebootApproved, false);
   const { state, post, mutations } = await fixture(t);
   const input = { path: "ec2/" + instanceId + "/reboot" };
@@ -326,30 +339,50 @@ test("Reboot remains disabled after authentication and permission checks", async
   assert.equal(mutations.length, 0);
 });
 
-test("reboot requires current assignment, confirmation and a running target throughout", async t => {
-  const { post, state, instance, mutations } = await fixture(t, true, true, true);
-  const path = "ec2/" + instanceId + "/reboot";
-  await post(400, { path, body: '{"confirmed":false}' });
-  state.assigned = false;
-  await post(404, { path });
-  state.assigned = true;
-  await post(409, { path });
+test("authenticated EC2 reboot with every switch on cannot reserve or dispatch, even on replay", async t => {
+  const { post, state, instance, events, mutations } = await fixture(t, true, true, true);
   instance.State = running;
-  state.change = () => { state.assigned = false; };
-  await post(404, { path });
-  assert.equal([...state.keys.values()][0].status, "FAILED");
+  const input = { path: "ec2/" + instanceId + "/reboot", key: randomUUID() };
+  for (const request of [input, input, { ...input, key: randomUUID() }]) {
+    assert.deepEqual(await post(503, request), { error: "Lifecycle disabled" });
+  }
+  assert.deepEqual(events, []);
+  assert.equal(state.keys.size, 0);
+  assert.equal(state.factories, 0);
   assert.equal(mutations.length, 0);
 });
 
-test("an ambiguous reboot blocks another intent without resending", async t => {
-  const { post, state, instance, mutations } = await fixture(t, true, true, true);
-  instance.State = running;
-  state.response = "timeout";
-  const input = { path: "ec2/" + instanceId + "/reboot", key: randomUUID() };
-  assert.equal((await post(503, input)).status, "UNKNOWN");
-  assert.equal((await post(200, input)).status, "UNKNOWN");
-  await post(409, { path: "ec2/" + instanceId + "/stop" });
-  assert.equal(mutations.length, 1);
+test("authentication, permissions and confirmation still precede the EC2 lock", async t => {
+  const { post, state, mutations } = await fixture(t, true, true, true);
+  const path = "ec2/" + instanceId + "/reboot";
+  await post(401, { path, jwt: "" });
+  await post(400, { path, body: '{"confirmed":false}' });
+  state.status = "DISABLED";
+  await post(403, { path });
+  state.status = "ACTIVE";
+  state.permissions = [];
+  await post(403, { path });
+  assert.equal(state.keys.size, 0);
+  assert.equal(mutations.length, 0);
+});
+
+test("direct EC2 service invocation rejects forged readiness before audit or client creation", async () => {
+  const { repo, events, state } = mockAudit("EC2", instanceId, account, ["ec2:reboot"]);
+  const options = readEnv({ ...enabled, AWS_EC2_RECONCILIATION_ENABLED: "true", AWS_EC2_REBOOT_ENABLED: "true" });
+  const service = createEc2LifecycleService({ ...options, ec2RebootApproved: true }, repo,
+    async () => assert.fail("must not open clients"));
+  assert.ok(service);
+  assert.equal(service.rebootApproved, false);
+  await assert.rejects(service({ actor: {} as Parameters<typeof service>[0]["actor"], instanceId,
+    action: "EC2_REBOOT", key: randomUUID(), confirmed: true }), { code: "INVALID_CONTEXT" });
+  assert.deepEqual(events, []);
+  assert.equal(state.keys.size, 0);
+});
+
+test("low-level EC2 dispatch cannot send a reboot command without verification", async () => {
+  const send = () => assert.fail("must not dispatch");
+  await assert.rejects(dispatchEc2({ mutation: { send } } as unknown as LifecycleClients,
+    "EC2_REBOOT", instanceId), IneligibleState);
 });
 
 for (const action of ["start", "stop"]) {

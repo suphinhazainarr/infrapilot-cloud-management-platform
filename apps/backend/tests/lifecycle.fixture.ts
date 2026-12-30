@@ -22,7 +22,7 @@ export function mockAudit(resourceType: "EC2" | "RDS", instanceId: string, accou
     status: "ACTIVE", roles: ["OPERATOR"] as Role[], permissions,
     assigned: true, owner: account, stsAccount: account, protected: false as boolean | undefined,
     failure: "", response: "", beforeInsert: async () => {}, change: () => {}, keys: new Map<string, Operation>(),
-    factories: 0, destroyed: 0, code: "", provider: "" as string | undefined,
+    factories: 0, destroyed: 0, code: "", provider: "" as string | undefined, evidence: undefined as "rebooting" | undefined,
   };
 
   // Simulate the database predicates in memory. No SQL or live AWS calls.
@@ -58,7 +58,11 @@ export function mockAudit(resourceType: "EC2" | "RDS", instanceId: string, accou
       return operation;
     },
     async claim() { return transition("REQUESTED", "IN_PROGRESS"); },
-    async accept(_ref, id) { state.provider = id; return transition("IN_PROGRESS", "ACCEPTED"); },
+    async accept(_ref, id, evidence) {
+      state.provider = id;
+      state.evidence = evidence;
+      return transition("IN_PROGRESS", "ACCEPTED");
+    },
     async fail(_ref, expected, code) { state.code = code; return transition(expected, "FAILED"); },
     async unknown(_ref, expected) { return transition(expected, "UNKNOWN"); },
     async succeed() { return assert.fail("unexpected completion"); },

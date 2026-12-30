@@ -10,6 +10,6 @@ export function createRdsLifecycleRouter(authenticate: RequestHandler, lookup: U
     execute && ((actor, dbInstanceIdentifier, key, action) => execute({ actor, dbInstanceIdentifier, key, action, confirmed: true })));
   register("/rds/:dbInstanceIdentifier/start", "RDS_START");
   register("/rds/:dbInstanceIdentifier/stop", "RDS_STOP");
-  register("/rds/:dbInstanceIdentifier/reboot", "RDS_REBOOT");
+  register("/rds/:dbInstanceIdentifier/reboot", "RDS_REBOOT", execute?.rebootApproved);
   return router;
 }

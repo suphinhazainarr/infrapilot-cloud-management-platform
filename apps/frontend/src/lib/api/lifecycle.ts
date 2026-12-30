@@ -1,5 +1,5 @@
 import type { Resource, Service } from "./resources";
-import { ec2RebootApproved } from "../lifecycleAvailability";
+import { supportsReboot } from "../lifecycleAvailability";
 
 export const actions = ["start", "stop", "reboot"] as const;
 export type Action = typeof actions[number];
@@ -75,7 +75,7 @@ function parse(code: number, data: unknown, target: Target, action: Action): Out
 export async function submitLifecycle(target: Target, action: Action, token: string, session: AbortSignal): Promise<Outcome> {
   if (!token || session.aborted) return { problem: "expired" };
   if (!validTarget(target) || (action !== "start" && action !== "stop" &&
-      !(ec2RebootApproved() && target.service === "ec2" && action === "reboot"))) return { problem: "invalid" };
+      !(action === "reboot" && supportsReboot(target.service)))) return { problem: "invalid" };
   try {
     // Allow credentials, two inspections, audit transactions and the single dispatch.
     const signal = AbortSignal.any([session, AbortSignal.timeout(210_000)]);

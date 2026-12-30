@@ -11,7 +11,8 @@ export type AcceptedEc2 = Reference & {
 };
 
 export type AcceptedRds = Reference & {
-  action: "RDS_START" | "RDS_STOP";
+  action: "RDS_START" | "RDS_STOP" | "RDS_REBOOT";
+  rebootObserved: boolean;
   dbiResourceId: string;
   ageMs: number;
 };
@@ -49,16 +50,17 @@ function repository<Row extends AcceptedEc2 | AcceptedRds, State extends string>
   };
 }
 
-export function createReconciliationRepository(getClient: Client, rebootApproved = false) {
+// Execution flags only gate new requests. Accepted work must survive a restart with the flags off.
+export function createReconciliationRepository(getClient: Client) {
   return repository<AcceptedEc2, "running" | "stopped">(getClient, Prisma.sql`m.aws_resource_id AS "instanceId"`,
-    rebootApproved
-      ? Prisma.sql`a.action IN ('EC2_START', 'EC2_STOP', 'EC2_REBOOT') AND m.resource_type = 'EC2'`
-      : Prisma.sql`a.action IN ('EC2_START', 'EC2_STOP') AND m.resource_type = 'EC2'`);
+    Prisma.sql`a.action IN ('EC2_START', 'EC2_STOP', 'EC2_REBOOT') AND m.resource_type = 'EC2'`);
 }
 
 export function createRdsReconciliationRepository(getClient: Client) {
-  return repository<AcceptedRds, "available" | "stopped">(getClient, Prisma.sql`m.aws_resource_id AS "dbiResourceId"`,
-    Prisma.sql`a.action IN ('RDS_START', 'RDS_STOP') AND m.resource_type = 'RDS'`);
+  return repository<AcceptedRds, "available" | "stopped">(getClient, Prisma.sql`
+    m.aws_resource_id AS "dbiResourceId",
+    (a.previous_state = 'available' AND a.observed_state = 'rebooting') IS TRUE AS "rebootObserved"`,
+    Prisma.sql`a.action IN ('RDS_START', 'RDS_STOP', 'RDS_REBOOT') AND m.resource_type = 'RDS'`);
 }
 
 export type RdsReconciliationRepository = ReturnType<typeof createRdsReconciliationRepository>;

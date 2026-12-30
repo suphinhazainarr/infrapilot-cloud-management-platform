@@ -193,8 +193,8 @@ The optional [internal observer](../audit/README.md#ec2-completion-and-recovery)
 checks persisted accepted Start and Stop requests every 15 seconds in small
 batches. SUCCEEDED means running after Start or stopped after Stop was
 observed on the verified target. The reservation then clears. After ten
-minutes without proof, UNKNOWN retains it. Reboot stays ACCEPTED pending
-independent evidence. Use GET for receipt updates. Never replay POST to poll or release a reservation.
+minutes without proof, UNKNOWN retains it. EC2 Reboot has no automatic
+success path. Use GET for receipt updates. Never replay POST to poll or release a reservation.
 
 ## RDS lifecycle
 
@@ -280,8 +280,9 @@ An eligible running EC2 instance or available RDS database can return
 ```
 
 - `enabled` means this snapshot offers at least one action to this caller.
-  It does not reveal a global execution switch. The only possible lists
-  are `[]`, `["start"]` and `["stop"]`. Only stopped targets qualify for Start.
+  It does not reveal a global execution switch. Only stopped targets qualify for Start.
+  Running EC2 may offer Stop only. Available RDS may offer Stop, Reboot or both independently.
+  Treat allowedActions as an unordered set of lowercase action names.
 - `busy: true` means an unresolved audit reservation exists. False means
   the assignment and audit query found none. Null means unknown, including
   a failed lookup or missing assignment on recheck. Busy or unknown always
@@ -299,12 +300,12 @@ An eligible running EC2 instance or available RDS database can return
   Never use a snapshot as a grant. POST rechecks identity, permissions,
   assignment, safety, idempotency and concurrency independently.
 
-**Task 014F.1 mutation readiness.** After authentication, application role
-and permission checks and input validation, both Reboot routes return HTTP
-503 with {"error":"Lifecycle disabled"}. Running or available cannot prove a
-restart. Independent evidence and controlled recovery remain outstanding.
-The UI cannot secure direct HTTP calls. Services also reject Reboot before
-AWS or audit creation. Existing records remain available to internal readers.
+**Task 016A mutation readiness.** After authentication, application role,
+permission and input checks, disabled Reboot routes return HTTP 503.
+Services independently enforce the [provider-specific flags](../aws/reboot.md)
+before AWS dispatch or audit creation. EC2 also requires a trusted boot verifier
+and therefore remains disabled under every flag combination. The frontend recognizes both providers'
+reboot capabilities but permits only RDS Reboot. Keep both flags off pending approval.
 
 Start and Stop require AWS_LIFECYCLE_ENABLED plus AWS_EC2_RECONCILIATION_ENABLED
 or AWS_RDS_RECONCILIATION_ENABLED for the requested service. The server supplies

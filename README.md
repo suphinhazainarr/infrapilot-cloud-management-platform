@@ -6,7 +6,9 @@ It refreshes authorized inventory automatically while the page is visible.
 
 **Task 014H.** The dashboard validates [per-resource lifecycle capabilities](docs/api/README.md#lifecycle-capabilities)
 before offering Start or Stop. Execution and both observers default to off,
-so live controls remain disabled. Reboot is blocked in the UI, client and backend.
+so live controls are disabled by default. [Reboot](docs/aws/reboot.md) has separate
+backend flags, both off by default. The dashboard supports authorized RDS
+Reboot and keeps EC2 Reboot locked pending trusted boot verification.
 Each confirmed intent sends one POST. The dashboard reads
 [actor-owned status and unresolved operations](docs/api/README.md#operation-status-and-recovery)
 from PostgreSQL after sign-in and reload. Acceptance does not prove completion.
@@ -266,8 +268,9 @@ extend beyond discovery. A positive DryRun does not establish that disallowed
 targets are denied. No live testing is authorized by this change.
 The [audit recovery design](docs/audit/README.md#ec2-completion-and-recovery)
 allows verified Start and Stop outcomes to release their reservations.
-Reboots and UNKNOWN outcomes remain reserved. Keep live tests blocked
-pending IAM, evidence and recovery review.
+EC2 Reboot and UNKNOWN outcomes retain reservations. RDS Reboot requires
+durable transition evidence and a later verified available state. Keep both
+Reboot switches off pending review.
 
 ## Frontend authentication
 

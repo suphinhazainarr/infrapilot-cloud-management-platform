@@ -1,5 +1,4 @@
 import type { Action } from "./lifecycle";
-import { ec2RebootApproved } from "../lifecycleAvailability";
 
 export type Service = "ec2" | "rds";
 
@@ -36,14 +35,14 @@ function flag(value: unknown) {
 
 type Capability = { enabled: boolean; busy: boolean | null; allowedActions: Action[] };
 
-function capability(service: Service, value: unknown): Capability | null {
+function capability(value: unknown): Capability | null {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 3) return null;
   const { enabled, busy, allowedActions } = record(value);
   if (typeof enabled !== "boolean" || (busy !== null && typeof busy !== "boolean") ||
       !Array.isArray(allowedActions) || new Set(allowedActions).size !== allowedActions.length ||
       (allowedActions.includes("start") && allowedActions.length !== 1) ||
-      !allowedActions.every(action => action === "start" || action === "stop" ||
-        (ec2RebootApproved() && service === "ec2" && action === "reboot"))) return null;
+      enabled !== (allowedActions.length > 0) || (enabled && busy !== false) ||
+      !allowedActions.every(action => action === "start" || action === "stop" || action === "reboot")) return null;
   return { enabled, busy, allowedActions };
 }
 
@@ -51,7 +50,7 @@ function parseResource(service: Service, value: unknown, expiresAt: number) {
   const row = record(value);
   const common = {
     resourceRef: validRef(row.resourceRef) ? row.resourceRef : null,
-    lifecycle: expiresAt > Date.now() ? capability(service, row.lifecycle) : null,
+    lifecycle: expiresAt > Date.now() ? capability(row.lifecycle) : null,
     expiresAt,
     region: text(row.region), environment: text(row.environment), availabilityZone: optional(row.availabilityZone),
   };
